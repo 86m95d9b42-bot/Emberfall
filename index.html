@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Emberfall – Dungeon &amp; Battle Prototype</title>
+<meta name="description" content="Emberfall: raycaster dungeon crawling and isometric hex tactics battles.">
+
+<!-- PWA -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#09080d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Emberfall">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game" aria-label="Emberfall tactical battle"></canvas>
+<div id="rotate">Turn your device sideways for a bigger view</div>
+
+<!-- Game scripts share one global scope and must load in this order.
+     When adding or renaming one, update APP_FILES in sw.js too. -->
+<script src="js/01-config.js"></script>
+<script src="js/02-utils.js"></script>
+<script src="js/03-hex.js"></script>
+<script src="js/04-units.js"></script>
+<script src="js/05-battle-state.js"></script>
+<script src="js/06-board-queries.js"></script>
+<script src="js/07-combat.js"></script>
+<script src="js/08-enemy-ai.js"></script>
+<script src="js/09-turn-flow.js"></script>
+<script src="js/10-effects.js"></script>
+<script src="js/11-render-board.js"></script>
+<script src="js/12-render-ui.js"></script>
+<script src="js/13-dungeon.js"></script>
+<script src="js/14-raycaster.js"></script>
+<script src="js/15-explore-ui.js"></script>
+<script src="js/16-progression.js"></script>
+<script src="js/17-town.js"></script>
+<script src="js/18-town-render.js"></script>
+<script src="js/19-facilities.js"></script>
+<script src="js/20-input.js"></script>
+<script src="js/21-settings-audio.js"></script>
+<script src="js/22-main.js"></script>
+<script src="js/pwa.js"></script>
+</body>
+</html>

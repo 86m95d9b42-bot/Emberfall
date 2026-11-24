@@ -1,0 +1,16 @@
+html, body { margin: 0; height: 100%; background: #09080d; overflow: hidden; }
+body { display: flex; align-items: center; justify-content: center; }
+canvas {
+  display: block;
+  width: min(100vw, calc(100vh * 1000 / 640));
+  aspect-ratio: 1000 / 640;
+  touch-action: none;
+  -webkit-user-select: none; user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#rotate {
+  display: none; position: fixed; left: 0; right: 0; top: 12px; margin: auto; width: max-content;
+  padding: 8px 14px; border-radius: 10px; background: rgba(20,16,32,.92); color: #f3e6c4;
+  font: 600 14px system-ui, sans-serif; border: 1px solid #6a5a8c; pointer-events: none;
+}
+@media (orientation: portrait) and (pointer: coarse) { #rotate { display: block; } }
