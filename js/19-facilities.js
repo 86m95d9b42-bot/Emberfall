@@ -97,6 +97,11 @@ const KEEPER_LOOKS = {
 
 const SHOP = { x: 40, y: 52, w: 920, h: 556, contentX: 320, contentW: 624 };
 
+/** The free stable rest: heals a share of max HP, then needs a real-time cooldown (saved as party.stableReadyAt). */
+const STABLE_HEAL = 0.3;
+const STABLE_COOLDOWN_MS = 5 * 60 * 1000;
+const formatWait = ms => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
 function drawFacility(now) {
   const f = facilityById(town.open);
   ctx.fillStyle = 'rgba(5,3,10,.74)'; ctx.fillRect(0, 0, CONFIG.width, CONFIG.height);
@@ -420,6 +425,7 @@ const FACILITY_VIEWS = {
   inn() {
     const living = rosterHeroes().filter(h => h.hp > 0);
     const hurt = living.some(h => h.hp < h.maxHp);
+    const stableWait = Math.max(0, (party.stableReadyAt || 0) - Date.now());
     const rows = [
       { icon: 'bed', title: 'Rest for the night', detail: 'Every standing hero on the roster wakes at full health.', price: innCost(), enabled: hurt,
         why: hurt ? null : 'Nobody needs rest right now.',
@@ -429,14 +435,19 @@ const FACILITY_VIEWS = {
         act: () => { party.buffs.wellFed = true; refreshAllHeroes(); shopSay('That\'ll stick to your ribs!', 'Well Fed: +4 max HP until you return.'); } },
       { icon: 'mug', title: 'Buy a round for the house', detail: 'The regulars share a rumour about the depths.', price: 5, enabled: true,
         act: () => { shopSay(`"${pick(RUMOURS)}"`, 'The regulars cheer.'); } },
-      { icon: 'bed', title: 'Sleep in the stables', detail: 'Free. Standing heroes recover half of their missing health.', price: 0, enabled: hurt,
-        why: hurt ? null : 'Nobody needs rest right now.',
-        act: () => { for (const h of living) h.hp += Math.ceil((h.maxHp - h.hp) / 2); shopSay('Mind the horse, he bites.', 'The party gets a little rest in the straw.'); } },
+      { icon: 'bed', title: 'Sleep in the stables', detail: `Free. Standing heroes recover ${Math.round(STABLE_HEAL * 100)}% of their max health. Once every ${STABLE_COOLDOWN_MS / 60000} minutes.`, price: 0,
+        enabled: hurt && !stableWait, label: stableWait ? formatWait(stableWait) : null,
+        why: stableWait ? 'The stable hand is still mucking out the straw. Come back later.' : hurt ? null : 'Nobody needs rest right now.',
+        act: () => {
+          for (const h of living) h.hp = Math.min(h.maxHp, h.hp + Math.ceil(h.maxHp * STABLE_HEAL));
+          party.stableReadyAt = Date.now() + STABLE_COOLDOWN_MS;
+          shopSay('Mind the horse, he bites.', 'The party gets a little rest in the straw.');
+        } },
     ];
     rows.forEach((r, i) => {
       const y = 146 + i * 62;
       drawRow(y, { icon: r.icon, title: r.title, detail: r.detail });
-      UI.button({ x: 808, y: y + 10, w: 126, h: 34 }, r.price ? `${r.price}g` : 'Free', {
+      UI.button({ x: 808, y: y + 10, w: 126, h: 34 }, r.label || (r.price ? `${r.price}g` : 'Free'), {
         enabled: r.enabled && party.gold >= r.price, kind: 'primary', size: 14,
         tip: r.why ? { title: r.title, body: r.why } : null,
         onClick: () => { party.gold -= r.price; r.act(); Save.request(); },
@@ -549,10 +560,19 @@ const FACILITY_VIEWS = {
       onClick: () => enterDungeon(1),
     });
     if (party.deepest > 1) {
-      UI.button({ x: SHOP.contentX + 316, y, w: 300, h: 52 }, `Descend to depth ${party.deepest}`, {
+      // Shortcut to any floor from 2 to the deepest reached; ◀ ▶ pick the floor, defaulting to the deepest.
+      const depth = Math.min(party.deepest, Math.max(2, town.gateDepth || party.deepest));
+      const x = SHOP.contentX + 316;
+      UI.button({ x, y, w: 44, h: 52 }, '◀', {
+        enabled: depth > 2, size: 16, onClick: () => { town.gateDepth = depth - 1; },
+      });
+      UI.button({ x: x + 50, y, w: 200, h: 52 }, `Descend to depth ${depth}`, {
         enabled: !blocked, kind: 'primary', size: 16,
-        tip: { title: 'The deep path', body: 'The warden knows a shortcut to the deepest floor you\'ve reached.' },
-        onClick: () => enterDungeon(party.deepest),
+        tip: { title: 'The deep path', body: `The warden knows shortcuts to any floor you've reached, down to depth ${party.deepest}. Use the arrows to pick one.` },
+        onClick: () => enterDungeon(depth),
+      });
+      UI.button({ x: x + 256, y, w: 44, h: 52 }, '▶', {
+        enabled: depth < party.deepest, size: 16, onClick: () => { town.gateDepth = depth + 1; },
       });
     }
     drawText('Every floor has a ladder home where you arrive. Return with T or the panel button.', SHOP.contentX, 492, { size: 12, color: COLOR.faint, weight: 500 });

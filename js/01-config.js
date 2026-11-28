@@ -34,6 +34,10 @@ const CONFIG = {
   headless: Boolean(window.EMBERFALL_HEADLESS),   // instant animations, no drawing
 };
 
+/** The version this copy of the game is. When you publish an update, raise it here AND in
+    version.json to the same value; players running an older copy are then offered the update. */
+const APP_VERSION = '1.0.0';
+
 const BOARD = {
   cols: 12,
   rows: 9,

@@ -109,7 +109,7 @@ function startBattle(encounter) {
 
 function handleClick(p) {
   Sound.unlock();
-  if (settingsOpen || Mixer.open || DungeonLab.open) { UI.click(p); return; }
+  if (Updater.open || settingsOpen || Mixer.open || DungeonLab.open) { UI.click(p); return; }
   if (gearVisible() && pointInRect(p, gearRect())) { settingsOpen = true; Sound.play('click'); return; }
   if (Tutorial.click(p)) return;
   if (screen === 'menu') {
@@ -183,7 +183,9 @@ function toCanvasPoint(event) {
 canvas.addEventListener('mousemove', event => {
   Object.assign(pointer, toCanvasPoint(event));
   let clickable = false;
-  if (screen === 'menu') {
+  if (Updater.open) {
+    clickable = UI.targets.some(t => t.enabled && t.rect.w < CONFIG.width && pointInRect(pointer, t.rect));   // its buttons, not the backdrop
+  } else if (screen === 'menu') {
     clickable = menuButtons().some(b => b.enabled && pointInRect(pointer, b));
   } else if (screen === 'town' || screen === 'create' || (screen === 'explore' && (sheet.open || dungeon.overlay))) {
     clickable = UI.targets.some(t => t.enabled && pointInRect(pointer, t.rect));
@@ -229,12 +231,12 @@ canvas.addEventListener('touchend', event => {
   const start = touchStart;
   touchStart = null;
   // Swipe on the dungeon view: left/right turn, up/down step.
-  if (screen === 'explore' && !settingsOpen && !Mixer.open && !sheet.open && !dungeon.overlay && Math.hypot(dx, dy) > 36 && pointInRect(start, BOARD.view)) {
+  if (screen === 'explore' && !Updater.open && !settingsOpen && !Mixer.open && !sheet.open && !dungeon.overlay && Math.hypot(dx, dy) > 36 && pointInRect(start, BOARD.view)) {
     exploreCommand(Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'right' : 'left') : (dy < 0 ? 'forward' : 'back'));
     return;
   }
   // Skills, talents and potions: the first tap previews the target, the second confirms.
-  if (screen === 'battle' && battle && !settingsOpen && !Mixer.open && heroInControl() && ['skill', 'talent', 'item'].includes(battle.command)) {
+  if (screen === 'battle' && battle && !Updater.open && !settingsOpen && !Mixer.open && heroInControl() && ['skill', 'talent', 'item'].includes(battle.command)) {
     const cell = cellAtPoint(p.x, p.y);
     if (cell && battle.highlights.targets.has(Hex.key(cell)) && battle.touchArmed !== Hex.key(cell)) {
       battle.touchArmed = Hex.key(cell);
@@ -257,6 +259,11 @@ const EXPLORE_KEYS = {
 window.addEventListener('keydown', event => {
   Sound.unlock();
   const key = event.key.toLowerCase();
+  if (Updater.open) {
+    if (key === 'enter') { event.preventDefault(); Updater.apply(); }
+    else if (key === 'escape') { event.preventDefault(); Updater.later(); }
+    return;
+  }
   if (DungeonLab.open) { if (key === 'escape') { event.preventDefault(); DungeonLab.close(); } return; }
   if (Mixer.open) { if (key === 'escape') { event.preventDefault(); Mixer.close(); } return; }
   if (settingsOpen) { if (key === 'escape') { event.preventDefault(); settingsOpen = false; } return; }

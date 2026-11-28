@@ -97,6 +97,7 @@ function drawFrame(now) {
   if (settingsOpen) { UI.begin(); drawSettings(); UI.drawTip(); }
   if (Mixer.open) { UI.begin(); drawMixer(); UI.drawTip(); }
   if (DungeonLab.open) { UI.begin(); drawDungeonLab(); UI.drawTip(); }
+  if (Updater.open) { UI.begin(); drawUpdateDialog(); }
   drawGuardNotice(performance.now());
 }
 
@@ -119,5 +120,76 @@ function startAudioEarly() {
 }
 const AUDIO_UNLOCK_EVENTS = ['pointerdown', 'mousedown', 'touchstart', 'touchend', 'keydown', 'click'];
 
+/* ---- updates: at start-up, ask the server which version is published ----
+   version.json is never cached (the service worker leaves it alone), so it always says what is
+   on the server. If that is newer than APP_VERSION, a dialog offers to reload into the new copy. */
+const Updater = {
+  open: false, busy: false, latest: null, notes: '',
+
+  async check() {
+    if (location.protocol === 'file:' || !navigator.onLine) return;
+    try {
+      const response = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+      if (!response.ok) return;
+      const info = await response.json();
+      const latest = String(info && info.version || '');
+      if (!latest || compareVersions(latest, APP_VERSION) <= 0) { sessionStorage.removeItem('emberfall-update-tried'); return; }
+      // Already reloaded for this version and still old (the server's copy is still catching up): don't nag again this session.
+      if (sessionStorage.getItem('emberfall-update-tried') === latest) return;
+      this.latest = latest;
+      this.notes = String(info.notes || '');
+      this.open = true;
+    } catch (e) { /* offline or no version file: just play */ }
+  },
+
+  later() { this.open = false; },
+
+  async apply() {
+    if (this.busy) return;
+    this.busy = true;
+    try { sessionStorage.setItem('emberfall-update-tried', this.latest); } catch (e) { /* private mode */ }
+    // Let any save in progress finish first (at most a few seconds).
+    Save.request();
+    for (let waited = 0; (Save.writing || Save.pending) && waited < 4000; waited += 100) await new Promise(r => setTimeout(r, 100));
+    try {
+      const registration = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+      if (registration) await registration.update();
+      if (window.caches) {
+        const keys = await caches.keys();
+        await Promise.all(keys.filter(k => k.startsWith('emberfall-')).map(k => caches.delete(k)));
+      }
+    } catch (e) { /* the reload below still fetches fresh files */ }
+    location.reload();
+  },
+};
+
+/** Compare dotted version strings: positive if a is newer than b. */
+function compareVersions(a, b) {
+  const pa = String(a).split('.').map(n => parseInt(n, 10) || 0), pb = String(b).split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  return 0;
+}
+
+function drawUpdateDialog() {
+  const notes = Updater.notes ? wrapLines(Updater.notes, 380, 13).slice(0, 6) : [];
+  const box = { w: 440, h: 200 + notes.length * 18 };
+  box.x = (CONFIG.width - box.w) / 2; box.y = (CONFIG.height - box.h) / 2;
+  ctx.fillStyle = 'rgba(5,3,10,.6)'; ctx.fillRect(0, 0, CONFIG.width, CONFIG.height);
+  UI.area({ x: 0, y: 0, w: CONFIG.width, h: CONFIG.height }, { onClick: () => {}, sound: false });
+  roundRectPath(ctx, box.x, box.y, box.w, box.h, 14);
+  ctx.fillStyle = 'rgba(20,16,32,.98)'; ctx.fill(); ctx.strokeStyle = '#6a5a8c'; ctx.lineWidth = 2; ctx.stroke();
+  const cx = CONFIG.width / 2;
+  drawText('Update available', cx, box.y + 46, { size: 24, color: COLOR.title, weight: 800, align: 'center' });
+  drawText(`Version ${Updater.latest} is ready. You have ${APP_VERSION}.`, cx, box.y + 80, { size: 14, color: COLOR.text, align: 'center' });
+  notes.forEach((line, i) => drawText(line, cx, box.y + 110 + i * 18, { size: 13, color: COLOR.faint, weight: 500, align: 'center' }));
+  const by = box.y + box.h - 62;
+  if (Updater.busy) {
+    drawText('Updating…', cx, by + 26, { size: 15, color: COLOR.gold, weight: 700, align: 'center' });
+    return;
+  }
+  UI.button({ x: cx - 150, y: by, w: 140, h: 38 }, 'Update now', { kind: 'primary', size: 15, onClick: () => Updater.apply() });
+  UI.button({ x: cx + 10, y: by, w: 140, h: 38 }, 'Later', { size: 15, onClick: () => Updater.later() });
+}
+
 Settings.load();
-if (!CONFIG.headless) { Save.init(); startAudioEarly(); requestAnimationFrame(frame); }
+if (!CONFIG.headless) { Save.init(); startAudioEarly(); requestAnimationFrame(frame); Updater.check(); }

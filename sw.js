@@ -64,6 +64,8 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  // version.json is how the game learns an update is out: always ask the network, never the cache.
+  if (new URL(request.url).pathname.endsWith('/version.json')) return;
 
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_VERSION);

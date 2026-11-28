@@ -47,7 +47,7 @@ const RUMOURS = [
   'Kord\'s training isn\'t cheap, but a level is worth every coin.',
 ];
 
-const town = { open: null, tab: 0, toast: null, line: '', folk: [], layers: null, menuConfirm: 0, heroSel: null, confirmDismiss: null, perkFor: null };
+const town = { open: null, tab: 0, toast: null, line: '', folk: [], layers: null, menuConfirm: 0, heroSel: null, confirmDismiss: null, perkFor: null, gateDepth: null };
 
 function goToTown(message) {
   screen = 'town';
