@@ -417,6 +417,79 @@ shaman: {
   },
 
   spider: { top: -34, custom: (g, pose) => drawSpider(g, pose, '#8a4aa8', '#9a5ab8', false) },
+
+  rat: {
+    top: -26,
+    custom(g, pose) {
+      g.strokeStyle = '#c8a08a'; g.lineWidth = 1.6; g.lineCap = 'round';           // tail
+      g.beginPath(); g.moveTo(-11, -7); g.quadraticCurveTo(-20, -6 + pose.walk, -22, -14); g.stroke();
+      for (const x of [-6, 5]) limb(g, x, -6, x + pose.walk * 0.4, -1, 2.6, '#5a4a3e');
+      g.fillStyle = '#7a6a5a'; g.beginPath(); g.ellipse(-1, -11, 12, 7 + pose.breathe * 0.3, 0, 0, TAU); g.fill();
+      g.strokeStyle = OUTLINE; g.lineWidth = 1.1; g.stroke();
+      polygon(g, [[8, -15], [18, -10], [8, -6]], '#7a6a5a', OUTLINE);               // snout
+      ball(g, 18, -10, 1.4, '#e89a9a');
+      ball(g, 6, -17, 3.2, '#9a8a7a'); ball(g, 6, -17, 1.6, '#e8a8a8');             // ear
+      ball(g, 11, -12.5, 1.3, '#ff3a3a');
+    },
+  },
+
+  sapper: {
+    skin: '#9ac043', tunic: '#5a4a2a', sleeve: '#9ac043', legs: '#9ac043', boots: '#3a2a1a', top: -48,
+    eyes: '#ffd35a', eyeSize: 1.5,
+    back(g) { ball(g, -9, -20, 5.5, '#4a3a22'); limb(g, -9, -26, -9, -29, 1.4, '#c0a060'); ball(g, -9, -30, 1.4, '#ffd35a'); },   // satchel of bombs
+    hat(g) {
+      g.fillStyle = '#8a8a8a'; g.beginPath(); g.arc(1, -40, 8.5, Math.PI, 0); g.fill();           // dented pot helmet
+      g.strokeStyle = OUTLINE; g.lineWidth = 1; g.stroke();
+      polygon(g, [[7, -39], [15, -43], [7, -34]], '#9ac043', OUTLINE);
+    },
+    weapon(g) { limb(g, 0, 2, 2, -12, 2, '#6b4a2a'); polygon(g, [[-4, -12], [8, -14], [7, -11], [-3, -10]], '#9aa3aa', OUTLINE); },
+  },
+
+  gravehook: {
+    skin: '#d8d4c0', tunic: '#3a3a40', sleeve: '#d8d4c0', legs: '#d8d4c0', boots: null, limbWidth: 2.8, top: -50,
+    torso(g) { polygon(g, [[-7, -29], [7, -29], [9, -12], [-9, -12]], '#3a3a40', OUTLINE); limb(g, -7, -27, 7, -15, 1.4, '#8a8a8a'); },   // tattered shroud and chain
+    face(g) {
+      g.fillStyle = '#1a1a1a';
+      g.beginPath(); g.ellipse(2.8, -37.5, 1.8, 2.3, 0, 0, TAU); g.fill();
+      g.beginPath(); g.ellipse(6.6, -37.5, 1.8, 2.3, 0, 0, TAU); g.fill();
+      ball(g, 2.8, -37.5, 0.7, '#9affd0'); ball(g, 6.6, -37.5, 0.7, '#9affd0');
+    },
+    hat(g) { g.fillStyle = '#2a2a30'; g.beginPath(); g.arc(1, -38, 9.6, Math.PI * 0.85, Math.PI * 2.1); g.fill(); },        // hood
+    weapon(g) {
+      limb(g, 0, 4, 0, -10, 1.4, '#8a8a8a');
+      g.strokeStyle = '#b8b8b8'; g.lineWidth = 2.4; g.lineCap = 'round';
+      g.beginPath(); g.arc(4, -12, 4.5, Math.PI, Math.PI * 2.4); g.stroke();                                               // the hook
+    },
+  },
+
+  lurker: {
+    top: -40,
+    custom(g, pose) {
+      const sway = Math.sin(pose.breathe * 2) * 1.2;
+      for (const s of [-1, 1]) limb(g, s * 5, -10, s * 7 + pose.walk * s * 0.4, -1, 4.5, '#3a6a5a');
+      g.fillStyle = '#4a8a7a'; g.beginPath(); g.ellipse(0, -20, 11, 13, 0.1, 0, TAU); g.fill();
+      g.strokeStyle = OUTLINE; g.lineWidth = 1.2; g.stroke();
+      g.fillStyle = '#7ab8a0'; g.beginPath(); g.ellipse(2, -15, 6, 7, 0, 0, TAU); g.fill();                                // pale belly
+      for (let i = 0; i < 4; i++) polygon(g, [[-9 + i * 3, -31 + i * 1.5], [-6 + i * 3, -38 + i * 1.5 + sway], [-4 + i * 3, -30 + i * 1.5]], '#2a5a4a', OUTLINE);   // fin
+      ball(g, 6, -26, 2, '#e8ff8a'); ball(g, 6.5, -26, 0.9, '#1a1a1a');
+      g.strokeStyle = '#1a3a30'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(3, -21); g.quadraticCurveTo(7, -19, 10, -22); g.stroke();
+      limb(g, 9, -18, 15, -12 + sway, 3.2, '#3a7a6a');                                                                     // grasping arm
+      for (const d of [-2, 0, 2]) limb(g, 15, -12 + sway, 17, -10 + d + sway, 1, '#2a5a4a');
+    },
+  },
+
+  imp: {
+    skin: '#e0502a', tunic: null, sleeve: '#e0502a', legs: '#c0401a', boots: null, top: -44, eyes: '#ffe08a', eyeSize: 1.4, limbWidth: 3.4,
+    back(g) {                                                                        // bat wings
+      for (const s of [1, -1]) polygon(g, [[-2, -28], [-2 - 14 * s, -40], [-2 - 11 * s, -30], [-2 - 15 * s, -24], [-4, -20]], '#8a2a1a', OUTLINE);
+    },
+    torso(g) { softGlow(g, 0, -20, 7, 'rgba(255,180,60,.5)'); },
+    hat(g) {
+      polygon(g, [[-4, -43], [-7, -51], [-1, -45]], '#3a1a10');                     // horns
+      polygon(g, [[5, -44], [7, -52], [8, -43]], '#3a1a10');
+    },
+    weapon(g) { for (const d of [-2.5, 0, 2.5]) limb(g, 0, 0, 3 + d * 0.3, -4 + d, 1.1, '#2a1a10'); },                   // claws
+  },
   spiderQueen: { top: -40, custom: (g, pose) => drawSpider(g, pose, '#7a2a9a', '#8a3aa8', true) },
 
   lich: {
@@ -440,6 +513,26 @@ shaman: {
       limb(g, 0, 12, 1, -26, 2.4, '#2a1a2a');
       softGlow(g, 1, -29, 9, 'rgba(192,138,255,.8)');
       ball(g, 1, -29, 3, '#e8d8ff');
+    },
+  },
+
+  emberKing: {
+    skin: '#4a3430', tunic: '#2e2220', sleeve: '#4a3430', legs: '#3a2a26', boots: '#1e1412', build: 1.6, top: -64, eyes: '#ffb020', eyeSize: 1.5,
+    torso(g) {
+      softGlow(g, 0, -21, 10, 'rgba(255,120,40,.55)');
+      g.strokeStyle = '#ff8a30'; g.lineWidth = 1.4; g.lineCap = 'round';           // molten cracks
+      g.beginPath(); g.moveTo(-6, -27); g.lineTo(-2, -21); g.lineTo(-5, -15); g.moveTo(5, -28); g.lineTo(2, -22); g.lineTo(6, -16); g.stroke();
+      ball(g, 0, -21, 2.6, '#ffd35a');
+    },
+    hat(g) {                                                                        // a crown of flame
+      softGlow(g, 1, -50, 14, 'rgba(255,140,40,.6)');
+      g.fillStyle = '#e0b33c'; g.fillRect(-7, -47, 16, 3);
+      for (const [x, h] of [[-6, 7], [-1.5, 10], [3, 8], [7.5, 6]]) polygon(g, [[x - 2, -47], [x + 2, -47], [x, -47 - h]], '#ff7a20');
+    },
+    weapon(g) {                                                                     // a molten maul
+      limb(g, 0, 6, 2, -18, 2.6, '#2a1a14');
+      polygon(g, [[-3, -18], [8, -21], [9, -13], [-2, -11]], '#5a3a30', OUTLINE);
+      softGlow(g, 3, -16, 8, 'rgba(255,120,40,.7)');
     },
   },
 

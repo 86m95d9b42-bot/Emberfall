@@ -41,7 +41,7 @@ function isFlanked(attacker, target) {
 }
 
 /** Wading into water costs two steps (ghosts float over it). */
-const moveCost = (unit, cell) => (tileAt(cell) === TILE.WATER && !unit.def.phasing ? 2 : 1);
+const moveCost = (unit, cell) => (tileAt(cell) === TILE.WATER && !unit.def.phasing && !unit.def.aquatic ? 2 : 1);
 
 /** Every cell the unit can reach this turn: Map(key -> { cell, steps, prev }). */
 function reachableFrom(unit, budget = unit.stats.move) {

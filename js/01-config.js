@@ -16,6 +16,7 @@
  *   09 turn-flow     Turn flow & commands        20 input           Mouse, touch & keyboard
  *   10 effects       Effects & animation         21 settings-audio  Settings, sound & music
  *   11 render-board  Rendering: figures & board  22 main            Main loop & start-up
+ *                                                23 autoplay        Player AI & Watch the Computer Play
  *
  * Adding a file? Add a <script> tag in index.html AND its path in sw.js (APP_FILES).
  *
@@ -36,7 +37,7 @@ const CONFIG = {
 
 /** The version this copy of the game is. When you publish an update, raise it here AND in
     version.json to the same value; players running an older copy are then offered the update. */
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 const BOARD = {
   cols: 12,
@@ -64,6 +65,22 @@ const RULES = {
   slamDamage: 7,
   reinforcements: 2,
 };
+
+/**
+ * How much tougher monsters get on each floor below the first. Tuned with the balance
+ * simulator (tools/sim): change a number, then run `node tools/sim/sim.js campaign`.
+ */
+const SCALING = {
+  enemyHp: 0.4,        // +40% of base HP per depth
+  enemyDmg: 1.5,       // +1.5 damage per depth (rounded down)
+  bossHpBase: 22,      // boss HP = (base + perDepth × depth) × the boss's own multiplier
+  bossHpPerDepth: 4,
+};
+/** Each Ascension (a replay after beating the Ember King) makes monsters this much tougher, cumulatively. */
+const ASCENSION = { hp: 0.5, dmg: 1, gold: 0.25 };
+
+/** Extra damage a monster deals at a depth (bosses and their danger zones included). */
+const depthDamage = depth => Math.floor(Math.max(0, (depth || 1) - 1) * SCALING.enemyDmg);
 
 const COLOR = {
   gold: '#ffe38a',

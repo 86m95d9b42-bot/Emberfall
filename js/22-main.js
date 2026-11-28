@@ -89,10 +89,12 @@ function drawFrame(now) {
   else if (screen === 'explore') { updateExplorer(performance.now(), dt); drawExplore(performance.now()); }
   else if (screen === 'town') { updateTown(dt); drawTown(performance.now()); }
   else if (screen === 'create') drawCreate(performance.now());
+  else if (screen === 'victory') drawVictory(performance.now());
   else drawBattle(now);
 
   updateAudio();
   drawGear();
+  if (Auto.on) Auto.draw();
   Tutorial.draw();
   if (settingsOpen) { UI.begin(); drawSettings(); UI.drawTip(); }
   if (Mixer.open) { UI.begin(); drawMixer(); UI.drawTip(); }

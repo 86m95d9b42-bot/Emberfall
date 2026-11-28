@@ -1,4 +1,4 @@
 {
-  "version": "1.0.0",
-  "notes": ""
+  "version": "1.1.0",
+  "notes": "The dungeon now ends at depth 10 with the Ember King, and beating him lets you Ascend. Five new monsters, and tougher, better-paced depths."
 }

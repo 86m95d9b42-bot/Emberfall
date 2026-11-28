@@ -49,13 +49,13 @@ const UNIT_TYPES = {
     blurb: 'Hits hardest of all. Whirlwind strikes every adjacent enemy.',
   },
   monk: {
-    name: 'Monk', team: 'hero', role: 'Skirmisher', hp: 18, move: 5, armor: 0, initiative: 7, color: '#e09a3a',
+    name: 'Monk', team: 'hero', role: 'Skirmisher', hp: 21, move: 5, armor: 0, initiative: 7, color: '#e09a3a',
     attack: { name: 'Palm Strike', damage: 4, minRange: 1, maxRange: 1 },
     skill: 'flurry',
     blurb: 'Fastest hero. Flurry of Blows lands three quick strikes.',
   },
   bard: {
-    name: 'Bard', team: 'hero', role: 'Support', hp: 15, move: 4, armor: 0, initiative: 5, color: '#d86aa8',
+    name: 'Bard', team: 'hero', role: 'Support', hp: 18, move: 4, armor: 0, initiative: 5, color: '#d86aa8',
     attack: { name: 'Rapier', damage: 4, minRange: 1, maxRange: 1 },
     skill: 'song',
     blurb: 'Rallying Song heals every ally close by.',
@@ -111,18 +111,47 @@ const UNIT_TYPES = {
     explodes: 5, trait: 'Bursts when killed, hurting everyone next to it. Best killed from range.',
   },
 
+  // ---- the locals: one for each part of the dungeon, built around its hazard ----
+  rat: {
+    name: 'Giant Rat', team: 'enemy', size: 0.72, hp: 6, move: 5, armor: 0, initiative: 7, color: '#8a7a6a', ai: 'melee',
+    attack: { name: 'Gnaw', damage: 2, minRange: 1, maxRange: 1 },
+    pack: true, trait: 'Fast and feeble alone, but bites 1 harder for every other rat beside its target. Break up the pack.',
+  },
+  sapper: {
+    name: 'Goblin Sapper', team: 'enemy', size: 0.9, hp: 8, move: 3, armor: 0, initiative: 4, color: '#c09a3a', ai: 'bomber',
+    attack: { name: 'Pick', damage: 3, minRange: 1, maxRange: 1 },
+    bomb: { damage: 4, minRange: 2, maxRange: 4, cooldown: 3 },
+    trait: 'Keeps its distance and lobs a bomb at clustered heroes: it hits a hex and all six around it, goblins included.',
+  },
+  gravehook: {
+    name: 'Gravehook', team: 'enemy', hp: 12, move: 3, armor: 1, initiative: 3, color: '#a8a89a', ai: 'hooker',
+    attack: { name: 'Rusty Hook', damage: 3, minRange: 1, maxRange: 1 },
+    hook: { minRange: 2, maxRange: 4, pull: 2, cooldown: 3 },
+    trait: 'Throws a chain hook that drags a hero up to two hexes toward it, out of formation. It never drags anyone into a pit.',
+  },
+  lurker: {
+    name: 'Mire Lurker', team: 'enemy', hp: 14, move: 3, armor: 0, initiative: 4, color: '#4a8a7a', ai: 'melee',
+    attack: { name: 'Drag Under', damage: 4, minRange: 1, maxRange: 1 },
+    aquatic: true, trait: 'Wades freely, takes half damage and heals 3 HP a turn while standing in water. Fight it on dry ground.',
+  },
+  imp: {
+    name: 'Fire Imp', team: 'enemy', size: 0.74, hp: 7, move: 4, armor: 0, initiative: 6, color: '#ff7a30', ai: 'melee',
+    attack: { name: 'Searing Claw', damage: 3, minRange: 1, maxRange: 1 },
+    fireproof: true, trail: true, trait: 'Unharmed by fire and lava, and leaves a trail of flames wherever it scurries.',
+  },
+
   // ---- floor bosses (they rotate with depth) ----
   ogre: {
     name: 'Ogre Warlord', team: 'enemy', hp: 30, move: 2, armor: 1, initiative: 1, color: '#8a5a3a', ai: 'melee',
     attack: { name: 'Club', damage: 6, minRange: 1, maxRange: 1 },
-    boss: true, large: true, size: 1.55,
+    boss: true, large: true, size: 1.55, bossHpScale: 1,
     bossPower: { name: 'Ground Slam', label: 'SLAM', damage: 7, color: '#ff8a30', verb: 'raises its club', reinforce: 'goblin' },
     trait: 'Marks a hero and their neighbours for a Ground Slam next turn. Calls goblins when hurt.',
   },
   lich: {
     name: 'Lich', team: 'enemy', hp: 26, move: 2, armor: 1, initiative: 3, color: '#7a5ac8', ai: 'ranged',
     attack: { name: 'Soul Bolt', damage: 5, minRange: 2, maxRange: 5, projectile: 'shadow' },
-    boss: true, large: true, size: 1.35,
+    boss: true, large: true, size: 1.35, bossHpScale: 0.85,
     bossPower: { name: 'Death Ring', label: 'DOOM', damage: 6, color: '#c08aff', verb: 'begins a death chant', reinforce: 'archer' },
     trait: 'Shoots from afar and marks a Death Ring for next turn. Raises skeletons when hurt.',
   },
@@ -130,9 +159,19 @@ const UNIT_TYPES = {
     name: 'Spider Queen', team: 'enemy', hp: 30, move: 3, armor: 1, initiative: 4, color: '#6a2a8a', ai: 'spider',
     attack: { name: 'Fangs', damage: 5, minRange: 1, maxRange: 1 },
     poison: { damage: 3, turns: 2 },
-    boss: true, large: true, size: 1.6,
+    boss: true, large: true, size: 1.6, bossHpScale: 0.95,
     bossPower: { name: 'Venom Spray', label: 'VENOM', damage: 4, color: '#9aff5a', poison: { damage: 2, turns: 3 }, verb: 'rears back to spray venom', reinforce: 'spider' },
     trait: 'Webs, poisons, and sprays venom on a marked area. Calls spiders when hurt.',
+  },
+
+  // ---- the final boss, alone at the bottom of the dungeon ----
+  emberKing: {
+    name: 'The Ember King', team: 'enemy', hp: 60, move: 3, armor: 2, initiative: 3, color: '#ff6a20', ai: 'melee',
+    attack: { name: 'Molten Fist', damage: 7, minRange: 1, maxRange: 1 },
+    boss: true, final: true, large: true, size: 1.75, bossHpScale: 1.8,
+    bossPower: { name: 'Meteor Storm', label: 'METEOR', damage: 6, color: '#ff6a20', verb: 'calls down a storm of embers', reinforce: 'imp',
+      zones: 2, ignite: true, phases: [0.66, 0.33] },
+    fireproof: true, trait: 'The final foe. Marks two blast zones every turn and leaves them burning. Calls Fire Imps twice as it weakens.',
   },
 };
 

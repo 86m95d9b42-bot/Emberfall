@@ -12,8 +12,8 @@ const DUNGEON = {
   twist: 0.88,               // growing-tree bias toward the newest cell: higher = longer corridors
   straight: 0.6,             // chance a corridor carries straight on when it can: higher = fewer bends
   loopChance: 0.04,          // extra openings that make loops and shortcuts
-  recoverAfterWin: 0.3,      // living heroes regain this share of max HP after a victory
-  reviveAfterWin: 0.2,       // fallen heroes get back up with this share of max HP
+  recoverAfterWin: 0.1,      // living heroes regain this share of max HP after a victory
+  reviveAfterWin: 0.1,       // fallen heroes get back up with this share of max HP
 };
 const MAP = Object.freeze({ FLOOR: 0, WALL: 1, MOSSY: 2, DARK: 3, LOCKED: 4, SECRET: 5, DOOR: 6, GATE: 7, PILLAR: 8 });
 const STEP = [[1, 0], [0, 1], [-1, 0], [0, -1]];          // east, south, west, north (y grows downward)
@@ -25,19 +25,19 @@ const MOVE_OFFSET = { forward: 0, strafeRight: 1, back: 2, strafeLeft: 3 };
  */
 const THEMES = [
   { id: 'cellars', name: 'The Cellars', wall: 'brick', wallColor: [112, 100, 122], floor: 'flagstone', floorColor: [74, 68, 80], ceiling: 'beams',
-    light: [1, 0.86, 0.7], moss: 0.1, natives: ['goblin', 'archer'], hazard: null,
+    light: [1, 0.86, 0.7], moss: 0.1, natives: ['goblin', 'archer', 'rat'], pack: ['rat', 'rat', 'rat', 'rat'], hazard: null,
     battle: { floor: [46, 43, 58], wall: [61, 53, 73], wallTop: ['#7d718c', '#5a4f68'] } },
   { id: 'caves', name: 'Goblin Caves', wall: 'rock', wallColor: [118, 96, 74], floor: 'dirt', floorColor: [92, 74, 56], ceiling: 'rock',
-    light: [1, 0.84, 0.64], moss: 0.15, natives: ['goblin', 'spider', 'shaman'], hazard: 'rubble',
+    light: [1, 0.84, 0.64], moss: 0.15, natives: ['goblin', 'spider', 'shaman', 'sapper'], pack: ['sapper', 'goblin', 'goblin'], hazard: 'rubble',
     battle: { floor: [64, 53, 42], wall: [52, 40, 32], wallTop: ['#4e3e30', '#382c22'] } },
   { id: 'crypt', name: 'The Old Crypt', wall: 'brick', wallColor: [150, 146, 136], floor: 'flagstone', floorColor: [96, 94, 90], ceiling: 'rock',
-    light: [0.82, 0.9, 1], moss: -0.06, natives: ['archer', 'ghost'], hazard: 'pits',
+    light: [0.82, 0.9, 1], moss: -0.06, natives: ['archer', 'ghost', 'gravehook'], pack: ['gravehook', 'archer', 'ghost'], hazard: 'pits',
     battle: { floor: [58, 58, 62], wall: [84, 82, 80], wallTop: ['#a8a49a', '#7c786e'] } },
   { id: 'flooded', name: 'The Drowned Halls', wall: 'brick', wallColor: [78, 108, 106], floor: 'wet', floorColor: [58, 76, 82], ceiling: 'rock',
-    light: [0.8, 0.95, 1], moss: 0.5, natives: ['bloat', 'spider', 'ghost'], hazard: 'water',
+    light: [0.8, 0.95, 1], moss: 0.5, natives: ['bloat', 'spider', 'ghost', 'lurker'], pack: ['lurker', 'lurker', 'spider'], hazard: 'water',
     battle: { floor: [40, 54, 58], wall: [50, 70, 70], wallTop: ['#6a9090', '#4a6a6a'] } },
   { id: 'forge', name: 'The Molten Forge', wall: 'basalt', wallColor: [70, 56, 54], floor: 'ember', floorColor: [58, 46, 44], ceiling: 'rock',
-    light: [1, 0.78, 0.6], moss: 0, natives: ['orc', 'shaman', 'bloat'], hazard: 'lava',
+    light: [1, 0.78, 0.6], moss: 0, natives: ['orc', 'shaman', 'bloat', 'imp'], pack: ['imp', 'imp', 'imp', 'orc'], hazard: 'lava',
     battle: { floor: [60, 47, 42], wall: [40, 30, 28], wallTop: ['#3e2e2a', '#2a1e1c'] } },
 ];
 const themeFor = depth => THEMES[Math.floor((depth - 1) / 2) % THEMES.length];
@@ -90,24 +90,31 @@ const cellKey = ({ x, y }) => y * DUNGEON.size + x;
 const inMap = (x, y) => x >= 0 && y >= 0 && x < DUNGEON.size && y < DUNGEON.size;
 
 function rollEnemyGroup(depth) {
+  // Sometimes a pack of the floor's own monsters instead of a mixed warband.
+  const theme = themeFor(depth);
+  if (theme.pack && Math.random() < 0.2) return [...theme.pack];
   const highest = Math.min(ENEMY_GROUPS.length - 1, depth * 2 + 2);
   const lowest = Math.min(highest, Math.max(0, depth * 2 - 5));
   const group = [...ENEMY_GROUPS[randInt(lowest, highest)]];
   // The locals: often one member is swapped for a creature that lives on this kind of floor.
-  const natives = themeFor(depth).natives;
+  const natives = theme.natives;
   if (Math.random() < 0.5) group[randInt(0, group.length - 1)] = pick(natives);
   return group;
 }
 
 /** Each boss brings its own kind of escort, growing with depth. */
 function bossEscort(depth, type = 'ogre') {
-  const kin = { ogre: ['goblin', 'archer', 'goblin', 'orc'], lich: ['archer', 'ghost', 'archer', 'shaman'], spiderQueen: ['spider', 'goblin', 'spider', 'bloat'] }[type];
+  const kin = { ogre: ['goblin', 'archer', 'goblin', 'orc'], lich: ['archer', 'ghost', 'archer', 'shaman'], spiderQueen: ['spider', 'goblin', 'spider', 'bloat'],
+    emberKing: ['orc', 'imp', 'shaman', 'imp'] }[type];
   return kin.slice(0, Math.min(kin.length, depth < 2 ? 1 : depth < 3 ? 2 : depth < 4 ? 3 : 4));
 }
 
-const bossTypeFor = depth => BOSS_ROTATION[(depth - 1) % BOSS_ROTATION.length];
+/** The bottom of the dungeon: the Ember King waits here, and there are no stairs further down. */
+const FINAL_DEPTH = 10;
+const isFinalDepth = depth => depth >= FINAL_DEPTH;
+const bossTypeFor = depth => (isFinalDepth(depth) ? 'emberKing' : BOSS_ROTATION[(depth - 1) % BOSS_ROTATION.length]);
 /** The floor boss grows tougher with depth (the menu's test bosses use their base HP). */
-const bossHp = (depth, type = 'ogre') => Math.round((22 + depth * 4) * ({ ogre: 1, lich: 0.85, spiderQueen: 0.95 }[type] || 1));
+const bossHp = (depth, type = 'ogre') => Math.round((SCALING.bossHpBase + depth * SCALING.bossHpPerDepth) * ((UNIT_TYPES[type].bossHpScale || 1)));
 
 function groupName(group) {
   if (group.boss) return `${UNIT_TYPES[group.bossType || 'ogre'].name} and escort`;
@@ -400,9 +407,10 @@ function populateFloor(floor) {
 
   const stairsRoom = others[0];
   const stairs = roomCenter(stairsRoom);
-  place({ kind: 'stairs', ...stairs });
-  const bossType = bossTypeFor(depth);
-  floor.entities.push({ kind: 'enemies', boss: true, bossType, enemies: bossEscort(depth, bossType), ...stairs, rx: stairs.x, ry: stairs.y });
+  const bossType = bossTypeFor(depth), final = isFinalDepth(depth);
+  if (final) taken.add(cellKey(stairs));                  // the bottom floor: the Ember King's throne room, no way down
+  else place({ kind: 'stairs', ...stairs });
+  floor.entities.push({ kind: 'enemies', boss: true, final, bossType, enemies: bossEscort(depth, bossType), ...stairs, rx: stairs.x, ry: stairs.y });
 
   const vault = makeVault(floor, others.slice(1), start);
   if (vault) place({ kind: 'chest', gold: 40 + depth * 12, magic: 'rare', vault: true, ...roomCenter(vault.room) });
@@ -467,7 +475,7 @@ function populateFloor(floor) {
 
   // Hidden traps in plain corridor cells (never at junctions, so they can't block a route).
   const trapCells = corridorCells.filter(c => floorNeighbors(grid, c.x, c.y) === 2 && dist[cellKey(c)] >= 5 && !taken.has(cellKey(c)));
-  const kinds = Object.keys(TRAPS).filter(k => TRAPS[k].min <= depth);
+  const kinds = Object.keys(TRAPS).filter(k => TRAPS[k].min <= depth && !(k === 'trapdoor' && isFinalDepth(depth)));
   for (let i = 0; i < Math.min(8, 2 + depth) && trapCells.length; i++) {
     place({ kind: 'trap', trap: pick(kinds), hidden: true, ...takeRandom(trapCells) });
   }
@@ -672,7 +680,8 @@ function enterFloor(depth) {
   const theme = themeById(dungeon.theme);
   const first = depth === 1 || themeFor(depth - 1).id !== theme.id;
   showMessage(depth === 1 ? 'The party enters the dungeon. Find the stairs down.'
-    : first ? `Depth ${depth}: ${theme.name}. A ladder behind you leads home.` : `Depth ${depth}. A ladder behind you leads home.`, 3800);
+    : isFinalDepth(depth) ? `Depth ${depth}, the bottom of the dungeon. The Ember King waits in his throne room. A ladder behind you leads home.`
+    : first ? `Depth ${depth}: ${theme.name}. A ladder behind you leads home.` : `Depth ${depth}. A ladder behind you leads home.`, isFinalDepth(depth) ? 5200 : 3800);
   Save.request();
 }
 
@@ -1135,6 +1144,7 @@ function returnFromBattle() {
   }
   const group = battle.encounter.group;
   removeEntity(group);
+  if (group.final) { winGame(); return; }
   screen = 'explore';
   let loot = null;
   if ((group.boss || Math.random() < 0.15) && party.stash.length < STASH_LIMIT) {
@@ -1155,6 +1165,7 @@ function rescueParty() {
   party.gold -= lost;
   for (const hero of activeHeroes()) hero.hp = 1;
   party.stats.battles++;
+  party.stats.wipes = (party.stats.wipes || 0) + 1;
   returnToTown(`Rescuers dragged the party home. ${lost} gold was lost on the way.`);
 }
 

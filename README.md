@@ -12,7 +12,7 @@ sw.js                   service worker: offline cache (network first, cache fall
 version.json            the published version; the game offers an update when it is newer than its own
 css/style.css           page and canvas layout
 icons/                  app icons (icon.svg is the source design)
-js/01-config.js … js/22-main.js   the game, one file per section
+js/01-config.js … js/23-autoplay.js   the game, one file per section
 js/pwa.js               registers the service worker
 ```
 
@@ -70,3 +70,44 @@ dialog shows it. A copy older than the published version shows *Update available
 - **Each device and browser keeps its own save.** Installing on several devices doesn't sync
   progress between them.
 - When the game runs as a Claude artifact, it saves to the artifact's storage instead.
+
+## Watching the computer play
+
+**Watch the Computer Play** on the main menu starts a fresh random party of four. The computer plays
+the whole game by itself, with every animation: it shops and trains in town, walks the dungeon step by
+step, fights each battle move by move, and Ascends after beating the Ember King. A banner at the top
+shows what it is doing, its trips and wipes, and a ⚠ count of anything odd it noticed. Each problem
+is also written to the browser console (F12) under `[Computer play]`.
+
+- **Speed** (or `+` and `-`) cycles 1×, 2× and 4×. **Stop** (or Escape) returns to the menu.
+- Your own saved game is never touched: the computer's games are not saved.
+
+The computer uses the same player AI as the balance simulator below (`js/23-autoplay.js`).
+
+## Balance simulator and tests
+
+`tools/sim/` plays the real game rules in Node (no browser), with a bot for the heroes. It loads the
+same `js/` files the page does, in headless mode, so whatever it measures is the game as shipped.
+It needs only Node, no packages.
+
+```bash
+node tools/sim/sim.js check            # bug hunt: hundreds of battles, campaigns and the ending, checking invariants
+node tools/sim/rules-test.js           # exact tests of individual rules (monster abilities, the final floor, Ascension)
+node tools/sim/render-smoke.js         # draws every screen against a fake canvas to catch drawing errors
+node tools/sim/watch-test.js --minutes 30   # runs Watch the Computer Play, animations and all, on a fake clock
+node tools/sim/sim.js campaign --runs 10 --random --ascend 1   # whole games: trips, wipes, levels per depth
+node tools/sim/sim.js depths           # win rates of ordinary and boss fights at each depth
+node tools/sim/sim.js classes          # how each class does in random parties
+node tools/sim/sim.js enemies          # how dangerous each monster is
+```
+
+Run `check`, `rules-test.js` and `render-smoke.js` before publishing; each exits non-zero on a problem.
+
+To try a tuning change without editing the game, pass `--set`, for example
+`--set "SCALING.enemyHp = 0.5; ASCENSION.dmg = 2"`. The main knobs are `SCALING` and `ASCENSION`
+in `js/01-config.js`, `DUNGEON` in `js/13-dungeon.js`, and each monster's numbers in `js/04-units.js`.
+`--policy naive` plays like a careless player (charges in, never drinks potions), which is useful
+for judging the Story difficulty.
+
+Current tuning, measured with the bot on Normal: reaching the Ember King takes about 8 trips, arriving
+around level 7, with 3 or so wipes along the way; the King himself takes about two attempts. Ascension 1 takes about as many trips with more wipes and about three attempts at the King; Ascension 2 is a long endgame that a little over half of parties finish.

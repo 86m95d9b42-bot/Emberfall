@@ -14,11 +14,11 @@ function baseStats(def) {
   };
 }
 
-/** Deeper floors breed tougher monsters: +15% HP per depth and +1 damage every two depths. */
+/** Deeper floors breed tougher monsters (see SCALING in section 1). */
 function scaleEnemy(unit, depth) {
   const diff = difficulty(), deeper = Math.max(0, depth - 1);
-  unit.hp = unit.maxHp = Math.max(1, Math.round(unit.def.hp * (1 + 0.15 * deeper) * diff.hp));
-  unit.stats.attack.damage = Math.max(1, unit.stats.attack.damage + Math.floor(deeper / 2) + diff.dmg);
+  unit.hp = unit.maxHp = Math.max(1, Math.round(unit.def.hp * (1 + SCALING.enemyHp * deeper) * diff.hp));
+  unit.stats.attack.damage = Math.max(1, unit.stats.attack.damage + depthDamage(depth) + diff.dmg);
   return unit;
 }
 
@@ -75,7 +75,7 @@ function createBattle(encounter) {
     fires: [],                // { c, r, roundsLeft }
     traps: [],                // { c, r }
     slamWarning: null,        // cells the boss will hit on its next turn
-    reinforced: false,
+    reinforced: 0,            // how many times the boss has called for aid
     log: [],
     outcome: null,            // 'win' | 'lose'
     outcomeShownAt: 0,
@@ -108,7 +108,7 @@ function createBattle(encounter) {
     const { type, hp } = encounter.boss, cell = encounter.map ? encounter.map.bossCell : encounter.boss.cell;
     const boss = createUnit(type, cell);
     boss.hp = boss.maxHp = Math.round((hp || boss.maxHp) * difficulty().hp);
-    boss.stats.attack.damage = Math.max(1, boss.stats.attack.damage + Math.floor(((encounter.depth || 1) - 1) / 2) + difficulty().dmg);
+    boss.stats.attack.damage = Math.max(1, boss.stats.attack.damage + depthDamage(encounter.depth) + difficulty().dmg);
     battle.units.push(boss);
     const taken = spawnCells.findIndex(s => Hex.same(s, cell));
     if (taken >= 0) spawnCells.splice(taken, 1);

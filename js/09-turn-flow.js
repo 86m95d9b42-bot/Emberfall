@@ -58,7 +58,7 @@ async function advanceTurn() {
     if (unit.stuck) { unit.rootedTurns--; logMessage(`${unit.name} is rooted in place.`); }
 
     const inLava = tileAt(unit) === TILE.LAVA && !unit.def.phasing;
-    if (battle.fires.some(f => Hex.same(f, unit)) || inLava) {
+    if ((battle.fires.some(f => Hex.same(f, unit)) || inLava) && !unit.def.fireproof) {
       logMessage(`${unit.name} burns!`);
       await dealDamage(unit, RULES.burnDamage + (inLava ? 1 : 0), { ignoreArmor: true, label: inLava ? 'LAVA' : 'BURN', color: '#ff8a30' });
       if (checkOutcome()) return;

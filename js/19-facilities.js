@@ -681,6 +681,44 @@ function drawPartyCards(y) {
   }
 }
 
+/* ---- the ending ---- */
+
+function drawVictory(now) {
+  UI.begin();
+  drawBackground();
+  const v = party.lastVictory || { heroes: [], ascension: party.ascension || 0 };
+  const cx = CONFIG.width / 2;
+  softGlow(ctx, cx, 120, 260, 'rgba(255,140,40,.16)');
+  drawText('VICTORY', cx, 92, { size: 60, color: COLOR.gold, align: 'center', weight: 800 });
+  drawText('The Ember King is ash. For the first time in an age, the fires beneath Emberfall burn quiet.', cx, 128, { size: 15, color: COLOR.text, align: 'center', weight: 500 });
+  if (v.ascension) drawText(`Ascension ${v.ascension} conquered`, cx, 152, { size: 14, color: '#ff9a5a', align: 'center', weight: 700 });
+
+  v.heroes.forEach((h, i) => {
+    const x = cx + (i - (v.heroes.length - 1) / 2) * 170, y = 300;
+    softGlow(ctx, x, y - 40, 60, `${UNIT_TYPES[h.cls].color}30`);
+    ctx.save(); ctx.translate(x, y); ctx.scale(1.8, 1.8);
+    drawFigure(ctx, LOOKS[h.cls], { walk: 0, breathe: Math.sin(now / 420 + i) * 0.8, swing: Math.max(0, Math.sin(now / 700 + i * 1.7)) * 0.5 });
+    ctx.restore();
+    drawText(h.name, x, y + 26, { size: 16, color: '#fff', align: 'center', weight: 800 });
+    drawText(`${UNIT_TYPES[h.cls].name} · level ${h.level}`, x, y + 44, { size: 12, color: UNIT_TYPES[h.cls].color, align: 'center', weight: 700 });
+  });
+
+  const stats = [['Battles', v.battles], ['Monsters slain', v.kills], ['Bosses felled', v.bosses], ['Chests opened', v.chests], ['Times carried home', v.wipes], ['Gold', v.gold]];
+  stats.forEach(([label, value], i) => {
+    const x = cx + (i - (stats.length - 1) / 2) * 140;
+    drawText(String(value ?? 0), x, 404, { size: 22, color: COLOR.title, align: 'center', weight: 800 });
+    drawText(label, x, 424, { size: 11, color: COLOR.faint, align: 'center', weight: 600 });
+  });
+
+  const next = (party.ascension || 0) + 1;
+  UI.button({ x: cx - 250, y: 470, w: 240, h: 52 }, `Ascend (Ascension ${next})`, { kind: 'primary', size: 16, onClick: ascend,
+    tip: { title: `Ascension ${next}`, body: `Climb again from depth 1 with the same heroes, gear and gold. Monsters have ${Math.round(ASCENSION.hp * 100 * next)}% more health and hit ${ASCENSION.dmg * next} harder; gold rewards rise by ${Math.round(ASCENSION.gold * 100 * next)}%.` } });
+  UI.button({ x: cx + 10, y: 470, w: 240, h: 52 }, 'Return to Emberfall', { size: 16, onClick: leaveVictory,
+    tip: { title: 'Keep playing', body: 'Stay at this Ascension. Every floor you reached is still open from the Dungeon Gate, and the Ember King can be fought again.' } });
+  drawText(party.victories > 1 ? `Victories so far: ${party.victories}` : 'Your first victory.', cx, 560, { size: 12, color: COLOR.faint, align: 'center', weight: 600 });
+  UI.drawTip();
+}
+
 /* ---- party creation (New Game) ---- */
 
 const creation = { picks: [], names: [] };

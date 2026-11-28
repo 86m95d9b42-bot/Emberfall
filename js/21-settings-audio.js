@@ -25,6 +25,7 @@ const Settings = {
   timeScale() {
     let k = 1 / (this.data.speed || 1);
     if (this.data.fastEnemies && typeof battle !== 'undefined' && battle && battle.active && battle.active.team === 'enemy') k *= 0.45;
+    if (typeof Auto !== 'undefined' && Auto.on) k /= Auto.speed;
     return k;
   },
 };
@@ -34,7 +35,13 @@ const DIFFICULTY = {
   normal: { label: 'Normal', hp: 1,    dmg: 0,  gold: 1,    about: 'The intended challenge.' },
   hard:   { label: 'Hard',   hp: 1.3,  dmg: 1,  gold: 1.25, about: 'Enemies have 30% more health and hit 1 harder. +25% gold.' },
 };
-const difficulty = () => DIFFICULTY[Settings.data.difficulty] || DIFFICULTY.normal;
+/** The difficulty setting, made harder by each Ascension the party has taken on. */
+const difficulty = () => {
+  const base = DIFFICULTY[Settings.data.difficulty] || DIFFICULTY.normal;
+  const level = (typeof party !== 'undefined' && party && party.ascension) || 0;
+  if (!level) return base;
+  return { ...base, hp: base.hp * (1 + ASCENSION.hp * level), dmg: base.dmg + ASCENSION.dmg * level, gold: base.gold * (1 + ASCENSION.gold * level) };
+};
 
 const Sound = {
   ctx: null, ready: false,
@@ -1046,7 +1053,7 @@ function musicFor() {
     if (battle.outcome) return [null, null];
     return [battle.units.some(u => u.def.boss) ? 'boss' : 'battle', null];
   }
-  if (screen === 'town' || screen === 'menu' || screen === 'create') return ['town', null];
+  if (screen === 'town' || screen === 'menu' || screen === 'create' || screen === 'victory') return ['town', null];
   return [null, null];
 }
 
@@ -1085,9 +1092,9 @@ const Tutorial = {
   pending: [],
   /** The tip to show now: the oldest one meant for the current screen. */
   // (town tips wait until no building is open, so they never cover a shop's buttons)
-  get current() { if (screen === 'town' && town.open) return null; return this.pending.find(id => tipScreen(id) === screen) || null; },
+  get current() { if (Auto.on || (screen === 'town' && town.open)) return null; return this.pending.find(id => tipScreen(id) === screen) || null; },
   trigger(id) {
-    if (CONFIG.headless || !Settings.data.tips || Settings.data.seen[id] || this.pending.includes(id)) return;
+    if (CONFIG.headless || Auto.on || !Settings.data.tips || Settings.data.seen[id] || this.pending.includes(id)) return;
     this.pending.push(id);
   },
   dismiss() {

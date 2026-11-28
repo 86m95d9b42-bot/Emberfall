@@ -438,7 +438,8 @@ function drawTownHud(now) {
   const top = ctx.createLinearGradient(0, 0, 0, 52); top.addColorStop(0, 'rgba(8,6,14,.85)'); top.addColorStop(1, 'rgba(8,6,14,0)');
   ctx.fillStyle = top; ctx.fillRect(0, 0, CONFIG.width, 52);
   drawText('EMBERFALL', 20, 31, { size: 22, color: COLOR.title, weight: 800 });
-  drawText(party.deepest ? `Deepest: depth ${party.deepest}` : 'The dungeon awaits', 160, 30, { size: 13, color: COLOR.muted });
+  const progress = party.deepest ? `Deepest: depth ${party.deepest} of ${FINAL_DEPTH}` : 'The dungeon awaits';
+  drawText(party.ascension ? `${progress} · Ascension ${party.ascension}` : progress, 160, 30, { size: 13, color: party.ascension ? '#ff9a5a' : COLOR.muted });
   drawIcon(ctx, 'coin', 742, 25, 0.8);
   drawText(`${party.gold} gold`, 756, 30, { size: 16, color: COLOR.gold, weight: 800 });
   drawText(SAVE_STATUS_TEXT[Save.status] || '', 600, 30, { size: 11, color: COLOR.faint, align: 'right', weight: 500 });

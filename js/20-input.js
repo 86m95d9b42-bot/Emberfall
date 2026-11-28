@@ -13,7 +13,8 @@ function menuButtons() {
   const entries = [];
   if (saved) {
     const lineup = (Array.isArray(saved.active) ? saved.active.map(id => saved.heroes[id]) : Object.values(saved.heroes)).filter(Boolean);
-    entries.push(['continue', { label: 'Continue', subtitle: `${saved.gold} gold · deepest depth ${saved.deepest || '—'} · ${lineup.map(h => `${h.name} Lv ${h.level}`).join(', ')}` }]);
+    const climb = saved.ascension ? `Ascension ${saved.ascension} · ` : saved.victories ? 'Victorious · ' : '';
+    entries.push(['continue', { label: 'Continue', subtitle: `${climb}${saved.gold} gold · deepest depth ${saved.deepest || '—'} · ${lineup.map(h => `${h.name} Lv ${h.level}`).join(', ')}` }]);
   } else if (!Save.loaded) {
     entries.push(['continue', { label: 'Continue', subtitle: 'Looking for your saved game…', enabled: false }]);
   }
@@ -21,7 +22,7 @@ function menuButtons() {
   entries.push(['new', confirming
     ? { label: 'Click again to start over', subtitle: 'This replaces your saved progress' }
     : { label: 'New Game', subtitle: 'Choose four heroes from eleven classes' }]);
-  for (const [id, enc] of Object.entries(ENCOUNTERS)) entries.push([id, { label: `Test: ${enc.label}`, subtitle: enc.subtitle }]);
+  entries.push(['watch', { label: 'Watch the Computer Play', subtitle: 'A random party plays the whole game by itself. Your save is safe.' }]);
   entries.push(['mixer', { label: 'Test: Music Mixer', subtitle: 'Change each instrument and volume in the music' }]);
   entries.push(['lab', { label: 'Test: Dungeon Generator', subtitle: 'See whole maps and check every lock can be opened' }]);
   return entries.map(([id, info], i) => ({ id, enabled: true, ...info, x: 300, y: 288 + i * 54, w: 400, h: 48 }));
@@ -111,6 +112,7 @@ function handleClick(p) {
   Sound.unlock();
   if (Updater.open || settingsOpen || Mixer.open || DungeonLab.open) { UI.click(p); return; }
   if (gearVisible() && pointInRect(p, gearRect())) { settingsOpen = true; Sound.play('click'); return; }
+  if (Auto.on) { Auto.click(p); return; }                  // the computer is playing: only its own buttons work
   if (Tutorial.click(p)) return;
   if (screen === 'menu') {
     const button = menuButtons().find(b => b.enabled && pointInRect(p, b));
@@ -119,12 +121,12 @@ function handleClick(p) {
     else if (button.id === 'new') {
       if ((party || Save.data) && performance.now() >= town.menuConfirm) town.menuConfirm = performance.now() + 3000;
       else { town.menuConfirm = 0; startPartyCreation(); }
-    } else if (button.id === 'mixer') Mixer.show('town');
+    } else if (button.id === 'watch') Auto.start();
+    else if (button.id === 'mixer') Mixer.show('town');
     else if (button.id === 'lab') DungeonLab.show();
-    else startBattle(button.id);
     return;
   }
-  if (screen === 'town' || screen === 'create' || (screen === 'explore' && (sheet.open || dungeon.overlay))) { UI.click(p); return; }
+  if (screen === 'town' || screen === 'create' || screen === 'victory' || (screen === 'explore' && (sheet.open || dungeon.overlay))) { UI.click(p); return; }
   if (screen === 'explore' && pointInRect(p, heroesButton())) { openSheet(); return; }
   if (screen === 'explore' && pointInRect(p, townButton())) { leaveDungeon(); return;
   }
@@ -185,9 +187,11 @@ canvas.addEventListener('mousemove', event => {
   let clickable = false;
   if (Updater.open) {
     clickable = UI.targets.some(t => t.enabled && t.rect.w < CONFIG.width && pointInRect(pointer, t.rect));   // its buttons, not the backdrop
+  } else if (Auto.on) {
+    clickable = Auto.buttons().some(b => pointInRect(pointer, b)) || (gearVisible() && pointInRect(pointer, gearRect()));
   } else if (screen === 'menu') {
     clickable = menuButtons().some(b => b.enabled && pointInRect(pointer, b));
-  } else if (screen === 'town' || screen === 'create' || (screen === 'explore' && (sheet.open || dungeon.overlay))) {
+  } else if (screen === 'town' || screen === 'create' || screen === 'victory' || (screen === 'explore' && (sheet.open || dungeon.overlay))) {
     clickable = UI.targets.some(t => t.enabled && pointInRect(pointer, t.rect));
   } else if (screen === 'explore') {
     clickable = exploreButtons().some(b => pointInRect(pointer, b)) || pointInRect(pointer, BOARD.view) || pointInRect(pointer, minimapRect());
@@ -230,6 +234,7 @@ canvas.addEventListener('touchend', event => {
   const p = toCanvasPoint(event.changedTouches[0]), dx = p.x - touchStart.x, dy = p.y - touchStart.y;
   const start = touchStart;
   touchStart = null;
+  if (Auto.on) { handleClick(p); return; }
   // Swipe on the dungeon view: left/right turn, up/down step.
   if (screen === 'explore' && !Updater.open && !settingsOpen && !Mixer.open && !sheet.open && !dungeon.overlay && Math.hypot(dx, dy) > 36 && pointInRect(start, BOARD.view)) {
     exploreCommand(Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'right' : 'left') : (dy < 0 ? 'forward' : 'back'));
@@ -267,8 +272,10 @@ window.addEventListener('keydown', event => {
   if (DungeonLab.open) { if (key === 'escape') { event.preventDefault(); DungeonLab.close(); } return; }
   if (Mixer.open) { if (key === 'escape') { event.preventDefault(); Mixer.close(); } return; }
   if (settingsOpen) { if (key === 'escape') { event.preventDefault(); settingsOpen = false; } return; }
+  if (Auto.on) { event.preventDefault(); Auto.key(key); return; }
   if (Tutorial.current && key === 'enter') { event.preventDefault(); Tutorial.dismiss(); return; }
   if (screen === 'create') { if (event.key === 'Escape') screen = 'menu'; return; }
+  if (screen === 'victory') return;
   if ((screen === 'town' || screen === 'explore') && sheet.open) {
     if (key === 'escape' || key === 'c') { event.preventDefault(); closeSheet(); }
     return;

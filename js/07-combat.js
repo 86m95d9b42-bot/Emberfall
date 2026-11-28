@@ -29,6 +29,7 @@ async function moveAlong(unit, path) {
     unit.walking = false;
     placeUnit(unit, cell);
     if (!unit.def.phasing) Sound.play('step', { x: to.x, soft: true, surface: tileAt(cell) === TILE.WATER ? 'splash' : 'stone' });
+    if (unit.def.trail && tileAt(cell) !== TILE.WATER) setFire(cell);              // Fire Imps leave flames behind them
     Fx.burst(to.x, to.y + 2, { count: 3, color: 'rgba(200,190,170,.5)', speed: 30, life: 0.4, size: 2.5 });
 
     if (unit.team === 'enemy' && !unit.def.phasing && await triggerTrap(unit)) break;
@@ -65,7 +66,7 @@ async function recoil(attacker) {
   attacker.swing = 0;
 }
 
-const PROJECTILE_SOUNDS = { arrow: 'bow', thorn: 'thorn', shadow: 'shadow', web: 'web' };
+const PROJECTILE_SOUNDS = { arrow: 'bow', thorn: 'thorn', shadow: 'shadow', web: 'web', hook: 'whoosh' };
 const BLUNT = ['cleric', 'monk', 'ogre', 'bloat'], BITERS = ['spider', 'spiderQueen'];
 const meleeSound = unit => (BLUNT.includes(unit.type) ? 'blunt' : BITERS.includes(unit.type) ? 'bite' : unit.type === 'ghost' ? 'chill' : 'blade');
 
@@ -81,7 +82,7 @@ async function fireProjectile(attacker, target, kind) {
     const y = lerp(a.y, b.y, p) - (kind === 'arrow' ? Math.sin(p * Math.PI) * 12 : 0);
     if (kind === 'arrow') drawArrow(g, x, y, angle);
     else {
-      const [mid, edge, spark] = { thorn: ['#9aff7a', 'rgba(60,200,60,0)', '#7dff9a'], shadow: ['#c08aff', 'rgba(110,40,200,0)', '#b07aff'], web: ['#ffffff', 'rgba(220,220,255,0)', '#e8e8ff'] }[kind]
+      const [mid, edge, spark] = { thorn: ['#9aff7a', 'rgba(60,200,60,0)', '#7dff9a'], shadow: ['#c08aff', 'rgba(110,40,200,0)', '#b07aff'], web: ['#ffffff', 'rgba(220,220,255,0)', '#e8e8ff'], hook: ['#d8d4c0', 'rgba(200,200,190,0)', '#b8b8b8'] }[kind]
         || ['#ffc46b', 'rgba(255,120,30,0)', '#ffb347'];
       drawGlow(g, x, y, 14, mid, edge);
       Fx.burst(x, y, { count: 1, color: spark, speed: 20, life: 0.4 });
@@ -95,7 +96,8 @@ async function fireProjectile(attacker, target, kind) {
  * Kills the target if it drops to 0.
  */
 async function dealDamage(target, amount, { ignoreArmor = false, pierce = 0, label = '', color = null, flanked = false } = {}) {
-  const damage = ignoreArmor ? amount : Math.max(1, amount - Math.max(0, target.stats.armor - pierce));
+  let damage = ignoreArmor ? amount : Math.max(1, amount - Math.max(0, target.stats.armor - pierce));
+  if (target.def.aquatic && tileAt(target) === TILE.WATER) damage = Math.max(1, Math.ceil(damage / 2));   // Mire Lurkers shrug off blows in water
   target.hp = Math.max(0, target.hp - damage);
   target.flash = 1;
 
@@ -145,11 +147,13 @@ async function basicAttack(attacker, target) {
   const wa = WEAPON_ATTACKS[attack.family] || {};
   const multiplier = flanked ? (attacker.def.flankMultiplier || RULES.flankMultiplier) + (wa.flank || 0) : 1;
   const hit = { flanked, pierce: wa.pierce || 0, ignoreArmor: !!wa.ignoreArmor };
+  // Giant Rats: +1 damage for every other rat beside the target.
+  const pack = attacker.def.pack ? livingUnits(attacker.team).filter(a => a !== attacker && a.def.pack && Hex.distance(a, target) === 1).length : 0;
   if (wa.twin) {
     // daggers: two quick stabs
     await dealDamage(target, Math.max(1, Math.ceil(attack.damage * 0.6 * multiplier)), hit);
     if (!target.dead) { await Fx.wait(120); Sound.play('blade', { x: attacker.x }); await dealDamage(target, Math.max(1, Math.ceil(attack.damage * 0.6 * multiplier)), { ...hit, flanked: false }); }
-  } else await dealDamage(target, Math.round(attack.damage * multiplier), hit);
+  } else await dealDamage(target, Math.round((attack.damage + pack) * multiplier), hit);
   if (wa.cleave) {
     // axes: the swing carries on into one more foe beside both of you
     const other = livingUnits().find(u => u !== target && isEnemyOf(attacker, u) && Hex.distance(u, attacker) === 1 && Hex.distance(u, target) === 1);

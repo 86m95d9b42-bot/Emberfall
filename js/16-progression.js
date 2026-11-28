@@ -40,6 +40,11 @@ const ENEMY_REWARDS = {
   spider: { gold: 9, xp: 14 },
   ghost: { gold: 12, xp: 18 },
   bloat: { gold: 10, xp: 15 },
+  rat: { gold: 4, xp: 6 },
+  sapper: { gold: 10, xp: 14 },
+  gravehook: { gold: 12, xp: 17 },
+  lurker: { gold: 12, xp: 18 },
+  imp: { gold: 9, xp: 13 },
   ogre: { gold: 60, xp: 90 },
   lich: { gold: 70, xp: 100 },
   spiderQueen: { gold: 65, xp: 95 },
@@ -167,7 +172,8 @@ function createParty(lineup = CLASSIC_LINEUP, names = []) {
     version: 2, heroes: {}, active: [], recruits: [], nextId: 1, gold: 60, stash: [],
     items: { potion: 2, greater: 0, recall: 1 },
     deepest: 0, buffs: {}, quests: [], offers: [],
-    stats: { kills: {}, bosses: 0, chests: 0, battles: 0 },
+    ascension: 0, victories: 0, lastVictory: null,
+    stats: { kills: {}, bosses: 0, chests: 0, battles: 0, wipes: 0 },
   };
   lineup.forEach((cls, i) => {
     const hero = makeHero(fresh, cls, 1, names[i]);
@@ -191,6 +197,9 @@ function restoreParty(saved) {
   const fresh = createParty([]);
   const merged = { ...fresh, ...saved, items: { ...fresh.items, ...saved.items }, stats: { ...fresh.stats, ...saved.stats }, buffs: { ...saved.buffs } };
   merged.stash = (saved.stash || []).filter(e => validEntry(e) && itemOf(e).price > 0).slice(0, STASH_LIMIT);
+  merged.deepest = clamp(Number(saved.deepest) || 0, 0, FINAL_DEPTH);           // older saves could go deeper than the bottom
+  merged.ascension = Math.max(0, Math.floor(Number(saved.ascension) || 0));
+  merged.victories = Math.max(0, Math.floor(Number(saved.victories) || 0));
   // bounties: keep only well-formed ones, at most three taken and three posted
   const validQuest = q => q && typeof q === 'object' && ['kill', 'boss', 'chests', 'depth'].includes(q.kind)
     && Number.isFinite(q.count) && q.count > 0 && (q.kind !== 'kill' || !!UNIT_TYPES[q.target]);
@@ -577,7 +586,7 @@ function refillOffers() {
     const q = pick(QUEST_TEMPLATES)(depth);
     const key = `${q.kind}:${q.target || ''}`;
     if ([...party.offers, ...party.quests].some(o => `${o.kind}:${o.target || ''}` === key)) continue;
-    if (q.kind === 'depth' && q.count <= party.deepest) continue;
+    if (q.kind === 'depth' && (q.count <= party.deepest || q.count > FINAL_DEPTH)) continue;
     q.xp = Math.round(q.reward * 0.8);
     party.offers.push(q);
   }
@@ -608,6 +617,44 @@ function dropQuest(index) {
   if (q) { delete q.base; party.offers.unshift(q); party.offers = party.offers.slice(0, 3); }
   refillOffers();
   Save.request();
+}
+
+/* ---- the ending: the Ember King falls, and the party may Ascend ----
+   Ascending starts the climb again from depth 1 with the same heroes, gear and gold, against
+   monsters made tougher by ASCENSION (section 1) for every Ascension taken. */
+
+function winGame() {
+  const heroes = activeHeroes();
+  party.victories = (party.victories || 0) + 1;
+  party.lastVictory = {
+    ascension: party.ascension || 0, battles: party.stats.battles, bosses: party.stats.bosses, chests: party.stats.chests,
+    kills: Object.values(party.stats.kills).reduce((a, b) => a + b, 0), wipes: party.stats.wipes || 0, gold: party.gold,
+    heroes: heroes.map(h => ({ name: h.name, cls: h.cls, level: h.level, fallen: h.hp <= 0 })),
+  };
+  for (const hero of heroes) if (hero.hp <= 0) hero.hp = 1;       // nobody is left behind at the end
+  party.buffs = {};
+  refreshAllHeroes();
+  dungeon = null;
+  explorer = null;
+  screen = 'victory';
+  Sound.play('victory');
+  Save.request();
+}
+
+/** Start the climb again, harder: same heroes, gear and gold. */
+function ascend() {
+  party.ascension = (party.ascension || 0) + 1;
+  party.deepest = 0;
+  party.quests = [];
+  party.offers = [];
+  for (const hero of rosterHeroes()) if (hero.hp > 0) hero.hp = hero.maxHp;
+  town.gateDepth = null;
+  goToTown(`Ascension ${party.ascension}. The embers stir again, and every monster below is stronger.`);
+}
+
+/** Back to town after the ending without ascending: keep playing at this Ascension. */
+function leaveVictory() {
+  goToTown('Emberfall celebrates its heroes. The dungeon still holds treasure for those who want it.');
 }
 
 /* ---- saving: one private document per player in the artifact's storage ----
@@ -685,7 +732,7 @@ const Save = {
 
   /** Ask for a save; bursts of requests collapse into one write at a time. */
   request() {
-    if (!this.ref || !party || this.status === 'readonly') return;
+    if (!this.ref || !party || this.status === 'readonly' || Auto.on) return;     // the computer's games are never saved
     this.pending = true;
     this.flush();
   },

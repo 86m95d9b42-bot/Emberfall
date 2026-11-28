@@ -7,7 +7,7 @@
  *
  * Bump CACHE_VERSION when you add, rename or remove files, so old caches are dropped.
  */
-const CACHE_VERSION = 'emberfall-v1';
+const CACHE_VERSION = 'emberfall-v2';
 
 const APP_FILES = [
   './',
@@ -36,6 +36,7 @@ const APP_FILES = [
   'js/20-input.js',
   'js/21-settings-audio.js',
   'js/22-main.js',
+  'js/23-autoplay.js',
   'js/pwa.js',
   'icons/icon.svg',
   'icons/icon-192.png',
