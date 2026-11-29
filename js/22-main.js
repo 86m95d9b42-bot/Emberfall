@@ -45,7 +45,8 @@ function watchdogs(now) {
   if (screen === 'battle' && battle && !battle.outcome) {
     if (battle.busy) {
       battle.busySince = battle.busySince || now;
-      if (now - battle.busySince > 9000 * Settings.timeScale() + 3000) rescueBattle(new Error('a turn took too long'));
+      // Computer play's fast-forward must not shorten the allowance: some waits do not speed up with it.
+      if (now - battle.busySince > 9000 * Settings.timeScale() * fastForward() + 3000) rescueBattle(new Error('a turn took too long'));
     } else battle.busySince = null;
   }
   if (screen === 'explore' && explorer) {
@@ -94,7 +95,7 @@ function drawFrame(now) {
 
   updateAudio();
   drawGear();
-  if (Auto.on) Auto.draw();
+  if (Auto.on) { Auto.tick(); Auto.draw(); }
   Tutorial.draw();
   if (settingsOpen) { UI.begin(); drawSettings(); UI.drawTip(); }
   if (Mixer.open) { UI.begin(); drawMixer(); UI.drawTip(); }

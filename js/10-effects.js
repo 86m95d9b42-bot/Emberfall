@@ -6,6 +6,18 @@
    headless so the rules can be tested without a browser.
    ========================================================================= */
 
+/** How much faster everything runs: the Speed button while the computer plays, otherwise 1. */
+const fastForward = () => (typeof Auto !== 'undefined' && Auto.on ? Auto.speed : 1);
+
+/**
+ * Note that the game is busy with a timed animation or pause for `ms` (real) milliseconds, and return ms.
+ * Computer play's clock counts that stretch at Speed× (it is what fast-forward shortens) and the rest at 1×.
+ */
+function paced(ms) {
+  if (typeof Auto !== 'undefined' && Auto.on && ms > 0) Auto.pace(ms);
+  return ms;
+}
+
 const Fx = {
   tweens: [],
   effects: [],
@@ -15,13 +27,13 @@ const Fx = {
 
   wait(ms) {
     if (CONFIG.headless) return Promise.resolve();
-    return new Promise(resolve => setTimeout(resolve, ms * Settings.timeScale()));
+    return new Promise(resolve => setTimeout(resolve, paced(ms * Settings.timeScale())));
   },
 
   /** Calls step(progress 0..1) every frame for `ms`. */
   tween(ms, step) {
     if (CONFIG.headless) { step(1); return Promise.resolve(); }
-    const time = ms * Settings.timeScale();
+    const time = paced(ms * Settings.timeScale());
     if (!(time > 0)) { step(1); return Promise.resolve(); }
     return new Promise(resolve => this.tweens.push({ start: performance.now(), ms: time, step, resolve }));
   },
@@ -29,7 +41,7 @@ const Fx = {
   /** Calls draw(ctx, progress 0..1) every frame for `ms`, in board space. */
   effect(ms, draw) {
     if (CONFIG.headless) return Promise.resolve();
-    const time = ms * Settings.timeScale();
+    const time = paced(ms * Settings.timeScale());
     if (!(time > 0)) return Promise.resolve();
     return new Promise(resolve => this.effects.push({ start: performance.now(), ms: time, draw, resolve }));
   },
@@ -58,6 +70,7 @@ const Fx = {
   },
 
   update(now, dt) {
+    dt *= fastForward();                                  // particles, numbers and shake keep pace with fast-forward
     for (const t of [...this.tweens]) {
       const p = clamp((now - t.start) / t.ms, 0, 1);
       try { t.step(p); } catch (e) { reportProblem(e, 'animation'); }

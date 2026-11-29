@@ -29,7 +29,8 @@ game.run(`screen = 'menu'; party = null; Auto.start(); Auto.speed = ${speed};`);
 const flush = () => new Promise(resolve => setImmediate(resolve));
 game.run(`function watchTestUpdate() {
   const t = performance.now();
-  watchdogs(t); Fx.update(t, 0.016);
+  watchdogs(t); Fx.update(t, 0.016); if (Auto.on) Auto.tick();
+  if (screen === 'battle') Fx.drawEffects(ctx, t);              // effects end when drawn, as they are every frame in the browser
   if (battle) for (const unit of battle.units) unit.flash = Math.max(0, unit.flash - 0.064);
   if (screen === 'explore') updateExplorer(t, 0.016); else if (screen === 'town') updateTown(0.016);
 }`);
@@ -68,6 +69,8 @@ const update = () => ctx.watchTestUpdate();
   const restored = game.run('screen === "menu" && party === null && !Auto.on');
   console.log(`\n${(now / 60000).toFixed(0)} game minutes in ${((Date.now() - started) / 1000).toFixed(0)} s: ${stats}`);
   console.log(`screens: ${[...seen].map(([s, n]) => `${s}×${n}`).join(', ')}; depths visited: ${[...depths].sort((a, b) => a - b).join(', ')}`);
+  console.log(`time at normal speed: ${game.run("formatPlayTime(Auto.stats.playedMs)")}; Ember King beaten at: ${game.run("Auto.stats.victoryAtMs.map(formatPlayTime).join(', ')") || 'not yet'}`);
+  console.log(`potions drunk in battle: ${game.run('SIM.potionsDrunk')}`);
   console.log(`save untouched: ${saveStatus === 'saved'}; menu and player party restored on stop: ${restored}`);
   for (const p of problems.slice(0, 20)) console.log(`  PROBLEM ${p.kind}: ${p.detail.slice(0, 400)}`);
   console.log(problems.length ? `\n${problems.length} problem(s)` : '\nno problems');

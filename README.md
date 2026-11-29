@@ -79,8 +79,22 @@ step, fights each battle move by move, and Ascends after beating the Ember King.
 shows what it is doing, its trips and wipes, and a ⚠ count of anything odd it noticed. Each problem
 is also written to the browser console (F12) under `[Computer play]`.
 
-- **Speed** (or `+` and `-`) cycles 1×, 2× and 4×. **Stop** (or Escape) returns to the menu.
+- **Speed** (or `+` and `-`) cycles 1×, 2×, 4×, 8× and 16×. Everything speeds up: battle animations,
+  walking, turning, doors, the encounter flash, particles and floating numbers. **Stop** (or Escape)
+  returns to the menu.
+- **Time at normal speed** on the banner is how long the game so far would have taken at 1×, and
+  "won at" is when the Ember King fell. While an animation or pause is playing, each real second
+  counts as Speed seconds; the moments in between count as they are, and a hidden tab counts nothing.
+  It is the same whichever speed you watch at. The computer clicks quickly and never stops to read,
+  so a person will take somewhat longer.
+- At high speeds the screen's frame rate sets a limit: 16× runs about 8× faster than 1× in practice,
+  8× about 5×, 4× about 3½×. The time shown stays right regardless.
 - Your own saved game is never touched: the computer's games are not saved.
+- In the dungeon the computer knows only what you would: the cells the party has seen (what the map
+  shows) and what stands in them. It explores the dark edges of the map, and when it finds no way on
+  it pushes on walls to look for hidden passages.
+- In battle it drinks or passes a healing potion when a hero is low, most of all when the next enemy
+  turn would likely kill them.
 
 The computer uses the same player AI as the balance simulator below (`js/23-autoplay.js`).
 

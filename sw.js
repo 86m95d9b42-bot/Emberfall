@@ -7,7 +7,7 @@
  *
  * Bump CACHE_VERSION when you add, rename or remove files, so old caches are dropped.
  */
-const CACHE_VERSION = 'emberfall-v2';
+const CACHE_VERSION = 'emberfall-v5';
 
 const APP_FILES = [
   './',

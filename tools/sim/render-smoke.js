@@ -38,7 +38,7 @@ check('victory', `party = createParty(); goToTown(); winGame(); ${frame}`);
 check('after ascending', `ascend(); ${frame}`);
 check('settings', `settingsOpen = true; ${frame}; settingsOpen = false;`);
 for (const where of ['town', 'explore', 'battle']) {
-  check(`computer play banner: ${where}`, `Auto.on = true; Auto.stats = { trips: 3, wipes: 1, problemsAtStart: 0 }; Auto.status = 'Heading for a fight with 2 Goblins, an Orc Brute and a very long name indeed'; party = createParty(); ${where === 'town' ? 'goToTown();' : where === 'explore' ? 'CONFIG.headless = true; enterFloor(2); CONFIG.headless = false;' : "CONFIG.headless = true; startBattle({ label: 'smoke', enemies: ['goblin'], boss: null, terrain: 'arena', context: 'test' }); CONFIG.headless = false;"} ${frame}; Auto.on = false;`);
+  check(`computer play banner: ${where}`, `Auto.on = true; Auto.stats = { trips: 3, wipes: 1, problemsAtStart: 0, playedMs: 7384000, victoryAtMs: [5400000] }; Auto.status = 'Heading for a fight with 2 Goblins, an Orc Brute and a very long name indeed'; party = createParty(); ${where === 'town' ? 'goToTown();' : where === 'explore' ? 'CONFIG.headless = true; enterFloor(2); CONFIG.headless = false;' : "CONFIG.headless = true; startBattle({ label: 'smoke', enemies: ['goblin'], boss: null, terrain: 'arena', context: 'test' }); CONFIG.headless = false;"} ${frame}; Auto.on = false;`);
 }
 check('update dialog', `Updater.open = true; Updater.latest = '9.9.9'; Updater.notes = 'Test notes'; ${frame}; Updater.open = false;`);
 

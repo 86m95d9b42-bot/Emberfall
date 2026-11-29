@@ -26,7 +26,7 @@ function checkOutcome() {
   else return false;
 
   battle.command = 'none';
-  battle.outcomeShownAt = performance.now() + (CONFIG.headless ? 0 : 900);
+  battle.outcomeShownAt = performance.now() + (CONFIG.headless ? 0 : paced(900 / fastForward()));
   Sound.play(battle.outcome === 'win' ? 'victory' : 'defeat', { delay: 0.3 });
   clearHighlights();
   return true;

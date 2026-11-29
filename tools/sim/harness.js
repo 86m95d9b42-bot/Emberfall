@@ -58,10 +58,10 @@ function memoryStorage() {
   };
 }
 
-function loadGame({ seed = 1, difficulty = 'normal', extraFiles = [] } = {}) {
+function loadGame({ seed = 1, difficulty = 'normal', extraFiles = [], browser = false } = {}) {
   let clock = 0;                                             // a fake clock that ticks on every read
   const sandbox = {
-    EMBERFALL_HEADLESS: true,
+    EMBERFALL_HEADLESS: !browser,                           // browser: run start-up and animations as a page would
     devicePixelRatio: 1,
     console,
     setTimeout: (fn) => { Promise.resolve().then(fn); return 0; },
@@ -86,7 +86,7 @@ function loadGame({ seed = 1, difficulty = 'normal', extraFiles = [] } = {}) {
 
   run(`Math.random = (${seededRandom.toString()})(${Number(seed) >>> 0});`);
   for (const file of GAME_FILES) run(fs.readFileSync(path.join(ROOT, file), 'utf8'), file);
-  run(`Settings.data.difficulty = ${JSON.stringify(difficulty)}; Settings.data.tips = false;`);
+  if (!browser) run(`Settings.data.difficulty = ${JSON.stringify(difficulty)}; Settings.data.tips = false;`);
   for (const file of extraFiles) run(fs.readFileSync(file, 'utf8'), path.basename(file));
   return { ctx, run };
 }

@@ -62,7 +62,7 @@ function drawExplore(now) {
   }
 
   if (explorer.transition) {
-    const p = clamp((now - explorer.transition.start) / 800, 0, 1);
+    const p = clamp((now - explorer.transition.start) / (explorer.transition.ms || 800), 0, 1);
     ctx.fillStyle = `rgba(150,20,20,${0.5 * Math.sin(p * Math.PI)})`; ctx.fillRect(v.x, v.y, v.w, v.h);
     ctx.fillStyle = `rgba(5,3,10,${p * p})`; ctx.fillRect(v.x, v.y, v.w, v.h);
     ctx.save();

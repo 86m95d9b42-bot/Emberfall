@@ -23,6 +23,7 @@ const SIM = {
   log: null,               // when an array, battles are summarised into it (simulator only)
   beat: null,              // when set, awaited before each click so a watcher can follow along
   onProblem: null,         // when set, called with each new problem
+  potionsDrunk: 0,         // healing potions the AI has used in battle
 };
 
 function simProblem(kind, detail) {
@@ -86,21 +87,30 @@ function simValue() {
   return v;
 }
 
+/** Roughly how much damage `unit` standing on `cell` can expect before its next turn (each enemy picks one victim). */
+function simIncoming(unit, cell, enemies = livingUnits('enemy')) {
+  let incoming = 0;
+  for (const e of enemies) {
+    const d = Hex.distance(e, cell);
+    const reach = (e.rootedTurns > 0 ? 0 : e.stats.move) + e.stats.attack.maxRange;
+    if (d <= reach) incoming += Math.max(1, e.stats.attack.damage - unit.stats.armor) * (d <= e.stats.attack.maxRange ? 1 : 0.75);
+  }
+  return incoming * Math.min(1, 1.6 / Math.max(1, livingUnits('hero').length) + 0.25);
+}
+
 /** Where to end a turn: out of reach if fragile, within range of something to hit, off the fire. */
 function simPosition(actor, cell, ignore = null) {
   const enemies = livingUnits('enemy').filter(e => !ignore || !ignore.has(e.id));
   if (!enemies.length) return 0;
   if (SIM.policy === 'naive') return -Math.min(...enemies.map(e => Hex.distance(e, cell))) * 0.8;   // just charge
-  let incoming = 0, nearest = Infinity, walk = Infinity;
+  let nearest = Infinity, walk = Infinity;
   for (const e of enemies) {
     const d = Hex.distance(e, cell);
     nearest = Math.min(nearest, d);
     const field = SIM.fields && SIM.fields.get(e.id);
     walk = Math.min(walk, field ? field[cell.r][cell.c] : d);
-    const reach = (e.rootedTurns > 0 ? 0 : e.stats.move) + e.stats.attack.maxRange;
-    if (d <= reach) incoming += Math.max(1, e.stats.attack.damage - actor.stats.armor) * (d <= e.stats.attack.maxRange ? 1 : 0.75);
   }
-  incoming *= Math.min(1, 1.6 / Math.max(1, livingUnits('hero').length) + 0.25);    // each enemy picks one victim
+  const incoming = simIncoming(actor, cell, enemies);
   let score = -incoming * 0.6;
   if (incoming >= actor.hp) score -= 15;
   const range = actor.stats.attack.maxRange;
@@ -147,7 +157,7 @@ function simActions(actor) {
   if (actor.stats.talent && actor.talentCooldown <= 0) tryAbility('talent', actor.stats.talent, TALENTS[actor.stats.talent]);
   if (potionCount() > 0 && SIM.policy !== 'naive') {
     for (const ally of livingUnits('hero')) {
-      if (ally.hp <= ally.maxHp * 0.5 && canUsePotionOn(actor, ally)) out.push({ kind: 'item', target: { c: ally.c, r: ally.r }, posDependent: false });
+      if (ally.hp <= ally.maxHp * 0.6 && canUsePotionOn(actor, ally)) out.push({ kind: 'item', target: { c: ally.c, r: ally.r }, posDependent: false });
     }
   }
   return out;
@@ -172,8 +182,12 @@ async function simTry(actorId, cell, action) {
     else if (action.kind === 'talent') { await TALENTS[actor.stats.talent].perform(actor, action.target); cost = 1.5; }
     else if (action.kind === 'item') {
       const target = unitAt(action.target), kind = choosePotion(target);
+      // A potion is worth most when it keeps a hero alive through the enemies' next turn.
+      const danger = simIncoming(target, target), before = target.hp;
       target.hp = Math.min(target.maxHp, target.hp + CONSUMABLES[kind].heal);
-      cost = kind === 'greater' ? 10 : 5;
+      cost = kind === 'greater' ? 6 : 3;
+      if (before <= danger * 1.1 && target.hp > danger * 1.1) cost -= 2.2 * target.maxHp * 0.5 + 15;   // saved from a likely death
+      else if (before <= danger * 1.6) cost -= 6;
     }
     const killed = new Set([...aliveBefore].filter(id => !livingUnits('enemy').some(u => u.id === id)));
     return { value: simValue() - cost, killed, actorHp: actor.hp, actorDead: actor.dead };
@@ -252,7 +266,7 @@ async function simClick(actor, command, cell, token) {
 async function simPlay(actor, plan) {
   const token = simTurnToken();
   if (!Hex.same(plan.cell, actor)) await simClick(actor, 'move', plan.cell, token);
-  if (plan.action) await simClick(actor, plan.action.kind, plan.action.target, token);
+  if (plan.action && await simClick(actor, plan.action.kind, plan.action.target, token) && plan.action.kind === 'item') SIM.potionsDrunk++;
   if (plan.after && !Hex.same(plan.after, actor) && simStillMyTurn(actor, token) && !battle.hasMoved) await simClick(actor, 'move', plan.after, token);
   if (simStillMyTurn(actor, token)) { if (SIM.beat) await SIM.beat(); if (simStillMyTurn(actor, token)) await endHeroTurn(); }
 }
@@ -437,6 +451,13 @@ const simFallen = () => activeHeroes().filter(h => h.hp <= 0).length;
 
 const AUTO_STOP = { stopped: true };
 
+/** 7384000 → "2h 03m"; under an hour → "12m 05s". */
+function formatPlayTime(ms) {
+  const sec = Math.floor(ms / 1000), h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60;
+  return h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m ${String(s).padStart(2, '0')}s`;
+}
+const AUTO_MAX_SPEED = 16;     // the Speed button cycles 1×, 2×, 4×, 8×, 16×
+
 const Auto = {
   on: false,
   gen: 0,                  // bumped on start and stop, so a stopped run's waits end it
@@ -462,7 +483,9 @@ const Auto = {
     const lineup = shuffled(CLASS_ORDER).slice(0, 4);
     party = createParty(lineup);
     refillOffers();
-    this.stats = { trips: 0, wipes: 0, wins: 0, victories: 0, lineup, problemsAtStart: SIM.problems.length };
+    this.stats = { trips: 0, wipes: 0, wins: 0, victories: 0, lineup, problemsAtStart: SIM.problems.length, playedMs: 0, victoryAtMs: [] };
+    this.clock = { last: performance.now() };
+    this.paceFrom = this.paceUntil = this.paceBanked = 0;
     this.resetFloor();
     this.floor = null;
     this.leaving = false;
@@ -492,18 +515,20 @@ const Auto = {
     this.saved = null;
     screen = 'menu';
     const found = SIM.problems.length - this.stats.problemsAtStart;
-    console.info(`[Computer play] stopped after ${this.stats.trips} trips, ${this.stats.wipes} wipes, ${this.stats.victories} victories; ${found} problem(s) noticed.`);
+    console.info(`[Computer play] stopped after ${formatPlayTime(this.stats.playedMs)} at normal speed${this.stats.victoryAtMs.length ? ` (Ember King beaten at ${this.stats.victoryAtMs.map(formatPlayTime).join(', ')})` : ''}, ${this.stats.trips} trips, ${this.stats.wipes} wipes, ${this.stats.victories} victories, ${SIM.potionsDrunk} potions drunk; ${found} problem(s) noticed.`);
   },
 
   /** Wait (sped up by the speed setting); a stopped run ends here. */
   async wait(ms) {
     const gen = this.gen;
-    await new Promise(resolve => setTimeout(resolve, ms / this.speed));
+    await new Promise(resolve => setTimeout(resolve, paced(ms / this.speed)));
+    this.yielded = true;
     if (gen !== this.gen) throw AUTO_STOP;
   },
   async nextFrame() {
     const gen = this.gen;
-    await new Promise(resolve => (document.hidden ? setTimeout(resolve, 100) : requestAnimationFrame(resolve)));
+    await new Promise(resolve => (document.hidden === true ? setTimeout(resolve, 100) : requestAnimationFrame(resolve)));
+    this.yielded = true;
     if (gen !== this.gen) throw AUTO_STOP;
   },
   async until(test, ms = 15000) {
@@ -517,19 +542,50 @@ const Auto = {
   async loop(gen) {
     while (gen === this.gen) {
       try {
+        this.yielded = false;
         this.watchProgress();
         if (screen === 'battle') await this.battleTick();
         else if (screen === 'explore') await this.exploreTick();
         else if (screen === 'town') await this.townVisit();
         else if (screen === 'victory') await this.victory();
         else { this.stop(); return; }
-        await this.nextFrame();
+        if (!this.yielded) await this.nextFrame();          // always let a frame pass, but no more than needed
       } catch (error) {
         if (error === AUTO_STOP || gen !== this.gen) return;
         simProblem('watch-error', `${screen}: ${error && error.stack || error}`);
         try { await this.wait(1000); } catch (e) { return; }
       }
     }
+  },
+
+  /**
+   * Keep the play clock: how long this would have taken at normal speed. While an animation or pause
+   * is running (see paced()), each real second counts as Speed seconds; the moments in between (a
+   * frame here and there, the computer working out its move) count as they are. A hidden tab counts
+   * nothing.
+   */
+  tick() {
+    if (!this.clock || !this.stats) return;
+    const now = performance.now(), dt = Math.min(1000, Math.max(0, now - this.clock.last));
+    const busy = Math.min(dt, this.paceBanked + this.busyPart(this.paceFrom, this.paceUntil, now - dt, now));
+    this.paceBanked = 0;
+    this.clock = { last: now };
+    if (typeof document !== 'undefined' && document.hidden === true) return;
+    this.stats.playedMs += busy * this.speed + (dt - busy);
+  },
+
+  /** How much of the busy stretch from..until falls in the window start..end. */
+  busyPart(from, until, start, end) { return Math.max(0, Math.min(until || 0, end) - Math.max(from || 0, start)); },
+
+  /** Called by paced(): the game is busy for `ms` from now. A new stretch banks the part of the last one not yet counted. */
+  pace(ms) {
+    if (!this.clock) return;
+    const now = performance.now();
+    if (!(this.paceUntil > now)) {
+      this.paceBanked += this.busyPart(this.paceFrom, this.paceUntil, this.clock.last, now);
+      this.paceFrom = now;
+    }
+    this.paceUntil = Math.max(this.paceUntil || 0, now + ms);
   },
 
   /** Nothing has changed for a long time: note it and get going again. */
@@ -545,7 +601,7 @@ const Auto = {
   },
 
   resetFloor() {
-    this.skip = new Set(); this.used = new Set(); this.target = null; this.tries = 0; this.lastSpot = null; this.searching = false; this.retried = false;
+    this.skip = new Set(); this.used = new Set(); this.target = null; this.tries = 0; this.lastSpot = null; this.bumped = new Set(); this.retried = false;
   },
 
   /* ---- battle ---- */
@@ -614,7 +670,9 @@ const Auto = {
   },
 
   async victory() {
+    this.tick();
     this.stats.victories++;
+    this.stats.victoryAtMs.push(this.stats.playedMs);
     this.status = 'The Ember King is dead! Ascending in a moment…';
     await this.wait(6000);
     if (screen !== 'victory') return;
@@ -624,31 +682,44 @@ const Auto = {
 
   /* ---- the dungeon ---- */
 
-  /** Can the party walk through (x, y) on its way somewhere? */
+  /*
+   * The computer only knows what a player would: the parts of the floor the party has seen
+   * (the same cells the map shows) and the things standing in them. It explores the unknown
+   * edges of the map, and when it runs out of ways on it feels along the walls for hidden
+   * passages, just as a player has to.
+   */
+
+  /** Has the party seen this cell? */
+  seen(x, y) { return inMap(x, y) && !!dungeon.explored[cellKey({ x, y })]; },
+
+  /** Things the party has seen and knows about (hidden traps stay hidden). */
+  known() { return dungeon.entities.filter(e => !e.hidden && this.seen(e.x, e.y)); },
+
+  /** Can the party walk through (x, y) on its way somewhere? Only through cells it has seen. */
   passable(x, y) {
-    if (!inMap(x, y)) return false;
+    if (!this.seen(x, y)) return false;
     const tile = dungeon.grid[y][x], key = cellKey({ x, y });
     if (tile === MAP.FLOOR || tile === MAP.DOOR) return true;
     if (tile === MAP.LOCKED) { const door = dungeon.doors.get(key); return dungeon.keys.has((door && door.color) || 'gold'); }
-    if (tile === MAP.SECRET) return this.searching || dungeon.spotted.has(key);     // stuck: push on every wall that might give
+    if (tile === MAP.SECRET) return dungeon.spotted.has(key);      // someone felt the draft: the game says so on screen
     return false;
   },
 
-  /** Walking distances from the party, and the first step towards each cell. */
+  /** Walking distances from the party, and the first step towards each cell. Goals may be walls to push on. */
   routes(goals) {
     const size = DUNGEON.size, first = new Map(), dist = new Map();
-    const blocked = new Set(dungeon.entities.filter(e => BLOCKING.includes(e.kind) || e.kind === 'enemies').map(e => cellKey(e)));
+    const blocked = new Set(this.known().filter(e => BLOCKING.includes(e.kind) || e.kind === 'enemies').map(e => cellKey(e)));
     const goalKeys = new Set(goals.map(e => cellKey(e)));
     const start = cellKey(explorer);
     dist.set(start, 0);
     const queue = [[explorer.x, explorer.y]];
     while (queue.length) {
       const [x, y] = queue.shift(), k = y * size + x;
-      if (k !== start && blocked.has(k)) continue;          // reach things that block, but never walk through them
+      if (k !== start && (blocked.has(k) || !this.passable(x, y))) continue;   // reach things and walls, never walk through them
       for (const [dx, dy] of STEP) {
         const nx = x + dx, ny = y + dy, nk = ny * size + nx;
-        if (dist.has(nk) || !this.passable(nx, ny)) continue;
-        if (blocked.has(nk) && !goalKeys.has(nk)) continue;
+        if (dist.has(nk) || !inMap(nx, ny)) continue;
+        if (!goalKeys.has(nk) && (blocked.has(nk) || !this.passable(nx, ny))) continue;
         dist.set(nk, dist.get(k) + 1);
         first.set(nk, k === start ? { x: nx, y: ny } : first.get(k));
         queue.push([nx, ny]);
@@ -657,29 +728,65 @@ const Auto = {
     return { dist, first };
   },
 
-  /** What the party wants to do next on this floor. */
+  /** Seen floor at the edge of the unknown: walking there shows more of the map. */
+  frontier() {
+    const { dist } = this.routes([]), out = [];
+    for (const k of dist.keys()) {
+      const x = k % DUNGEON.size, y = Math.floor(k / DUNGEON.size);
+      if (!dist.get(k) || this.skip.has(`cell:${k}`)) continue;
+      if (STEP.some(([dx, dy]) => inMap(x + dx, y + dy) && !this.seen(x + dx, y + dy))) out.push({ kind: 'frontier', x, y });
+    }
+    return out;
+  },
+
+  /**
+   * Walls worth pushing on, the way a stuck player would: plain-looking walls beside reachable floor.
+   * First those with unseen space behind them, then (when those are used up) every other wall.
+   */
+  wallsToSearch() {
+    const { dist } = this.routes([]), likely = [], other = [], size = DUNGEON.size;
+    const doorish = [MAP.LOCKED, MAP.GATE, MAP.DOOR];
+    for (const k of dist.keys()) {
+      const x = k % size, y = Math.floor(k / size);
+      for (const [dx, dy] of STEP) {
+        const wx = x + dx, wy = y + dy, wk = wy * size + wx;
+        if (!inMap(wx, wy) || this.passable(wx, wy) || this.bumped.has(wk) || doorish.includes(dungeon.grid[wy][wx])) continue;
+        if (dungeon.grid[wy][wx] === MAP.PILLAR || dungeon.entities.some(e => e.x === wx && e.y === wy)) continue;
+        const bx = wx + dx, by = wy + dy;
+        if (!inMap(bx, by)) continue;                       // the outer wall of the map hides nothing
+        (this.seen(bx, by) ? other : likely).push({ kind: 'wall', x: wx, y: wy });
+      }
+    }
+    return likely.length ? likely : other;
+  },
+
+  /** What the party wants to do next on this floor: either a reason to leave, or goals in order of preference. */
   chooseTarget() {
     const health = simPartyHealth(), potions = party.items.potion + party.items.greater;
-    const ents = dungeon.entities.filter(e => !this.skip.has(e));
+    const ents = this.known().filter(e => !this.skip.has(e));
     const fountain = ents.find(e => e.kind === 'fountain');
-    const exit = ents.find(e => e.kind === 'exit');
-    if (this.leaving) return { entity: exit, why: 'Heading home to rest' };
-    if (health < 0.55 && fountain) return { entity: fountain, why: 'Hurt: making for the healing fountain', fallback: true };
+    const exit = dungeon.entities.find(e => e.kind === 'exit');     // the ladder the party came down
+    if (this.leaving) return { stages: [{ list: [exit], why: 'Heading home to rest' }] };
+    const stages = [];
+    if (health < 0.55 && fountain) stages.push({ list: [fountain], why: 'Hurt: making for the healing fountain' });
     if ((health < 0.35 && potions < 2) || simFallen() >= 2) return { leave: 'Badly hurt: going home' };
     const wanted = ents.filter(e => (e.kind === 'enemies' && !e.boss) || e.kind === 'chest' || e.kind === 'key' || e.kind === 'shrine'
       || (e.kind === 'merchant' && !this.used.has(e)) || (e.kind === 'lever' && !e.pulled));
-    if (wanted.length) return { list: wanted, fallback: true };
-    if (health < 0.6 && potions < 2) return { leave: 'Too hurt to face the boss: going home' };
+    if (wanted.length) stages.push({ list: wanted });
+    const frontier = this.frontier();
+    if (frontier.length) stages.push({ list: frontier, why: 'Exploring' });
+    if (!wanted.length && !frontier.length && health < 0.6 && potions < 2) return { leave: 'Too hurt to face the boss: going home' };
     const boss = ents.find(e => e.kind === 'enemies' && e.boss);
-    if (boss) return { entity: boss, why: `Taking on the ${UNIT_TYPES[boss.bossType || 'ogre'].name}` };
+    if (boss) stages.push({ list: [boss], why: `Taking on the ${UNIT_TYPES[boss.bossType || 'ogre'].name}` });
     const stairs = ents.find(e => e.kind === 'stairs');
-    if (stairs) return { entity: stairs, why: 'Taking the stairs down' };
-    return { leave: 'Nothing left to do here: going home' };
+    if (stairs) stages.push({ list: [stairs], why: 'Taking the stairs down' });
+    stages.push({ list: () => this.wallsToSearch(), why: 'Searching the walls for a hidden way on' });   // only worked out when all else fails
+    return { stages };
   },
 
   describe(e) {
     if (e.kind === 'enemies') return e.boss ? 'the boss' : `a fight with ${groupName(e)}`;
-    return { chest: 'a chest', key: 'a key', shrine: 'a shrine', merchant: 'the merchant',
+    return { chest: 'a chest', key: 'a key', shrine: 'a shrine', merchant: 'the merchant', frontier: 'the unexplored dark', wall: 'a wall to push on',
       lever: 'a lever', fountain: 'the fountain', stairs: 'the stairs', exit: 'the ladder home' }[e.kind] || e.kind;
   },
 
@@ -703,37 +810,32 @@ const Auto = {
     }
     const plan = this.chooseTarget();
     if (plan.leave && this.goHome(plan.leave)) return;
-    const goals = plan.list || [plan.entity || dungeon.entities.find(e => e.kind === 'exit')].filter(Boolean);
-    const { dist, first } = this.routes(goals);
-    const reachable = goals.filter(e => dist.has(cellKey(e))).sort((a, b) => dist.get(cellKey(a)) - dist.get(cellKey(b)));
-    let target = reachable[0];
-    if (!target && plan.fallback) {                         // nothing reachable on the list: carry on with the boss or stairs
-      for (const e of goals) this.skip.add(e);
-      return;
+    const stages = plan.stages || [{ list: [dungeon.entities.find(e => e.kind === 'exit')], why: plan.leave }];
+    let target = null, first = null, stage = null;
+    for (const s of stages) {
+      const goals = (typeof s.list === 'function' ? s.list() : s.list).filter(Boolean);
+      if (!goals.length) continue;
+      const r = this.routes(goals);
+      const reachable = goals.filter(e => r.dist.has(cellKey(e))).sort((a, b) => r.dist.get(cellKey(a)) - r.dist.get(cellKey(b)));
+      if (reachable.length) { target = reachable[0]; first = r.first; stage = s; break; }
     }
-    if (!target && !this.searching) {                     // stuck: look for hidden passages, like a player feeling along the walls
-      this.searching = true;
-      this.status = 'Searching the walls for a hidden way on';
-      return;
-    }
-    if (!target && !this.retried && this.skip.size) {     // and try again what was given up on
+    if (!target && !this.retried && this.skip.size) {       // nothing left: try again what was given up on
       this.retried = true;
       this.skip.clear();
+      this.bumped.clear();
       return;
     }
     if (!target) {
-      const what = goals[0] ? this.describe(goals[0]) : 'anything';
       const left = dungeon.entities.filter(e => ['key', 'lever', 'chest', 'enemies'].includes(e.kind)).map(e => `${e.kind}${e.color ? ' ' + e.color : ''}${e.pulled ? ' (pulled)' : ''}@${e.x},${e.y}`);
-      console.warn('[Computer play] stuck floor', { depth: dungeon.depth, at: [explorer.x, explorer.y], keys: [...dungeon.keys], left, grid: dungeon.grid.map(r => r.join('')).join('
-') });
-      simProblem('watch-no-path', `depth ${dungeon.depth}: no way to reach ${what} from ${explorer.x},${explorer.y}; keys held: ${[...dungeon.keys].join(', ') || 'none'}; still on the floor: ${left.join(', ') || 'nothing'}`);
-      this.status = `Can't find a way to ${what}: heading home`;
+      console.warn('[Computer play] stuck floor', { depth: dungeon.depth, at: [explorer.x, explorer.y], keys: [...dungeon.keys], left, grid: dungeon.grid.map(r => r.join('')).join('\n') });
+      simProblem('watch-no-path', `depth ${dungeon.depth}: explored everything it could reach from ${explorer.x},${explorer.y} and found no way on; keys held: ${[...dungeon.keys].join(', ') || 'none'}; still on the floor: ${left.join(', ') || 'nothing'}`);
+      this.status = "Can't find a way on: heading home";
       returnToTown('The computer could not find a way on and climbed home.');
       return;
     }
-    if (target !== this.target) { this.target = target; this.tries = 0; }
-    this.status = plan.why || `Heading for ${this.describe(target)}`;
-    if (plan.leave) this.status = plan.leave;
+    const targetKey = `${target.kind}:${cellKey(target)}`;
+    if (targetKey !== this.target) { this.target = targetKey; this.tries = 0; }
+    this.status = plan.leave || stage.why || `Heading for ${this.describe(target)}`;
 
     if (target.kind === 'exit' && explorer.x === target.x && explorer.y === target.y) { leaveDungeon(); return; }
     const next = first.get(cellKey(target));
@@ -742,27 +844,33 @@ const Auto = {
     this.tries = spot === this.lastSpot ? this.tries + 1 : 0;
     this.lastSpot = spot;
     if (this.tries > 8) {
-      simProblem('watch-blocked', `depth ${dungeon.depth}: stuck at ${explorer.x},${explorer.y} trying to reach ${this.describe(target)} at ${target.x},${target.y}`);
-      this.skip.add(target);
+      if (target.kind === 'wall') this.bumped.add(cellKey(target));
+      else if (target.kind === 'frontier') this.skip.add(`cell:${cellKey(target)}`);
+      else {
+        simProblem('watch-blocked', `depth ${dungeon.depth}: stuck at ${explorer.x},${explorer.y} trying to reach ${this.describe(target)} at ${target.x},${target.y}`);
+        this.skip.add(target);
+      }
       return;
     }
-    await this.stepTo(next);
+    const pushed = await this.stepTo(next);
+    if (pushed && target.kind === 'wall' && next.x === target.x && next.y === target.y) this.bumped.add(cellKey(target));
   },
 
   /** Turn to face the next cell, then step (or bump) into it. */
   async stepTo(next) {
     const want = STEP.findIndex(([dx, dy]) => explorer.x + dx === next.x && explorer.y + dy === next.y);
     if (want < 0) return;
-    const turn = (want - explorer.dir + 4) % 4;
-    if (turn) {
+    // Turn to face it, then walk on without stopping to look again: nothing moves while the party turns.
+    for (let turn = (want - explorer.dir + 4) % 4; turn; turn = (want - explorer.dir + 4) % 4) {
       exploreCommand(turn === 3 ? 'left' : 'right');
       await this.until(() => screen !== 'explore' || !explorer.anim);
-      return;                                               // look again after each turn: something may have moved
+      if (screen !== 'explore' || dungeon.overlay) return false;
     }
-    await this.wait(90);
-    if (screen !== 'explore' || dungeon.overlay) return;
+    if (this.speed < 4) await this.wait(90);                // a beat between steps, so it reads like walking (skipped when fast)
+    if (screen !== 'explore' || dungeon.overlay) return false;
     exploreCommand('forward');
     await this.until(() => screen !== 'explore' || (!explorer.anim && !explorer.transition));
+    return true;
   },
 
   async useOverlay(overlay) {
@@ -792,12 +900,12 @@ const Auto = {
 
   /* ---- the banner and its buttons ---- */
 
-  rect() { return screen === 'town' ? { x: 305, y: 4, w: 430, h: 46 } : { x: 512, y: 4, w: 430, h: 46 }; },
+  rect() { return screen === 'town' ? { x: 305, y: 4, w: 430, h: 62 } : { x: 512, y: 4, w: 430, h: 62 }; },
   buttons() {
     const r = this.rect();
     return [
-      { id: 'speed', label: `${this.speed}×`, x: r.x + r.w - 128, y: r.y + 8, w: 54, h: 30 },
-      { id: 'stop', label: 'Stop', x: r.x + r.w - 66, y: r.y + 8, w: 58, h: 30 },
+      { id: 'speed', label: `${this.speed}×`, x: r.x + r.w - 128, y: r.y + 16, w: 54, h: 30 },
+      { id: 'stop', label: 'Stop', x: r.x + r.w - 66, y: r.y + 16, w: 58, h: 30 },
     ];
   },
   click(p) {
@@ -805,12 +913,12 @@ const Auto = {
     if (!button) return false;
     Sound.play('click');
     if (button.id === 'stop') this.stop();
-    else this.speed = this.speed >= 4 ? 1 : this.speed * 2;
+    else this.speed = this.speed >= AUTO_MAX_SPEED ? 1 : this.speed * 2;
     return true;
   },
   key(key) {
     if (key === 'escape') this.stop();
-    else if (key === '+' || key === '=') this.speed = Math.min(4, this.speed * 2);
+    else if (key === '+' || key === '=') this.speed = Math.min(AUTO_MAX_SPEED, this.speed * 2);
     else if (key === '-') this.speed = Math.max(1, this.speed / 2);
   },
   draw() {
@@ -829,6 +937,8 @@ const Auto = {
     while (status.length > 4 && ctx.measureText(status).width > r.w - 150) status = status.slice(0, -2);
     if (status !== (this.status || '')) status = status.trimEnd() + '…';
     drawText(status, r.x + 14, r.y + 37, { size: 12, color: COLOR.text, weight: 500 });
+    const wonAt = s.victoryAtMs || [], won = wonAt.length ? ` · won at ${formatPlayTime(wonAt[wonAt.length - 1])}` : '';
+    drawText(`Time at normal speed: ${formatPlayTime(s.playedMs || 0)}${won}`, r.x + 14, r.y + 54, { size: 11, color: COLOR.muted, weight: 600 });
     for (const b of this.buttons()) {
       roundRectPath(ctx, b.x, b.y, b.w, b.h, 7);
       ctx.fillStyle = pointInRect(pointer, b) ? '#4a3a60' : '#2c2440'; ctx.fill();

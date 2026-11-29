@@ -638,7 +638,7 @@ const DOOR_TIME = { wood: 650, key: 750, gate: 1200 };
 /** Start a door opening. It stays solid until it has finished moving. */
 function startDoorOpening(door) {
   if (!door || door.opening || dungeon.grid[door.y][door.x] === MAP.FLOOR) return;
-  door.opening = { start: performance.now(), ms: DOOR_TIME[door.kind] || 700 };
+  door.opening = { start: performance.now(), ms: paced((DOOR_TIME[door.kind] || 700) / fastForward()) };
   if (CONFIG.headless) finishDoor(door);
 }
 
@@ -787,7 +787,7 @@ function pullLever(lever) {
 /** Smoothly move/turn the camera; game logic has already been updated. */
 function animateExplorer(fromX, fromY, fromAngle, ms, onDone) {
   if (CONFIG.headless) return onDone ? onDone() : null;
-  explorer.anim = { start: performance.now(), ms, fromX, fromY, fromAngle, onDone };
+  explorer.anim = { start: performance.now(), ms: paced(ms / fastForward()), fromX, fromY, fromAngle, onDone };
   return null;
 }
 
@@ -991,7 +991,7 @@ function buyFromMerchant(merchant, index) {
 function beginEncounter(group, ambush) {
   explorer.anim = null;
   explorer.queued = null;
-  explorer.transition = { start: performance.now(), group, text: group.boss ? 'BOSS!' : ambush ? 'AMBUSH!' : 'ENCOUNTER!' };
+  explorer.transition = { start: performance.now(), ms: paced(800 / fastForward()), group, text: group.boss ? 'BOSS!' : ambush ? 'AMBUSH!' : 'ENCOUNTER!' };
   Sound.play('encounter');
   return CONFIG.headless ? launchEncounter() : null;
 }
@@ -1215,6 +1215,7 @@ function viewPose(now) {
 }
 
 function updateExplorer(now, dt) {
+  dt *= fastForward();
   updateDoors(now);
   if (explorer.anim && now >= explorer.anim.start + explorer.anim.ms) {
     const done = explorer.anim.onDone;
@@ -1231,5 +1232,5 @@ function updateExplorer(now, dt) {
     e.rx += (e.x - e.rx) * Math.min(1, dt * 9);
     e.ry += (e.y - e.ry) * Math.min(1, dt * 9);
   }
-  if (explorer.transition && now - explorer.transition.start > 800) launchEncounter();
+  if (explorer.transition && now - explorer.transition.start > (explorer.transition.ms || 800)) launchEncounter();
 }
