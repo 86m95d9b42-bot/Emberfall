@@ -71,6 +71,20 @@ dialog shows it. A copy older than the published version shows *Update available
   progress between them.
 - When the game runs as a Claude artifact, it saves to the artifact's storage instead.
 
+## Kept floors
+
+**Settings → Dungeon floors** chooses between **Kept** (the default) and **New each visit**.
+
+- **Kept:** all ten floors are made when a new game starts, and again when the party Ascends.
+- Each floor stays as the party left it: beaten monsters stay beaten, opened chests, doors and secret
+  walls stay open, and the map stays drawn.
+- This holds after climbing the ladder, reading a Scroll of Recall, or being carried home after a wipe.
+  Going back down, the party arrives at that floor's ladder.
+- The floors are saved with the party, so a save grows from about 1 KB to about 80 KB.
+- **New each visit** makes a fresh floor on every trip down, as before. Switching to it discards the
+  kept floors.
+- The setting also applies to the computer's games.
+
 ## Watching the computer play
 
 **Watch the Computer Play** on the main menu starts a fresh random party of four. The computer plays

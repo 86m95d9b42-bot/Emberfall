@@ -171,7 +171,7 @@ function createParty(lineup = CLASSIC_LINEUP, names = []) {
   const fresh = {
     version: 2, heroes: {}, active: [], recruits: [], nextId: 1, gold: 60, stash: [],
     items: { potion: 2, greater: 0, recall: 1 },
-    deepest: 0, buffs: {}, quests: [], offers: [],
+    deepest: 0, buffs: {}, quests: [], offers: [], floors: {},
     ascension: 0, victories: 0, lastVictory: null,
     stats: { kills: {}, bosses: 0, chests: 0, battles: 0, wipes: 0 },
   };
@@ -197,6 +197,7 @@ function restoreParty(saved) {
   const fresh = createParty([]);
   const merged = { ...fresh, ...saved, items: { ...fresh.items, ...saved.items }, stats: { ...fresh.stats, ...saved.stats }, buffs: { ...saved.buffs } };
   merged.stash = (saved.stash || []).filter(e => validEntry(e) && itemOf(e).price > 0).slice(0, STASH_LIMIT);
+  merged.floors = unpackFloors(saved.floors);                                   // kept floors, as the party left them
   merged.deepest = clamp(Number(saved.deepest) || 0, 0, FINAL_DEPTH);           // older saves could go deeper than the bottom
   merged.ascension = Math.max(0, Math.floor(Number(saved.ascension) || 0));
   merged.victories = Math.max(0, Math.floor(Number(saved.victories) || 0));
@@ -634,6 +635,7 @@ function winGame() {
   for (const hero of heroes) if (hero.hp <= 0) hero.hp = 1;       // nobody is left behind at the end
   party.buffs = {};
   refreshAllHeroes();
+  tidyFloor();
   dungeon = null;
   explorer = null;
   screen = 'victory';
@@ -647,6 +649,7 @@ function ascend() {
   party.deepest = 0;
   party.quests = [];
   party.offers = [];
+  generateAllFloors();                                     // a fresh dungeon for the new climb
   for (const hero of rosterHeroes()) if (hero.hp > 0) hero.hp = hero.maxHp;
   town.gateDepth = null;
   goToTown(`Ascension ${party.ascension}. The embers stir again, and every monster below is stronger.`);
@@ -662,6 +665,9 @@ function leaveVictory() {
    no window.claude, so the save lives in this device's localStorage instead. */
 
 const LOCAL_SAVE_KEY = 'emberfall-save';
+
+/** The party as plain data for the save; kept floors are packed (they hold sets, maps and typed arrays). */
+const packParty = p => JSON.parse(JSON.stringify({ ...p, floors: packFloors(p.floors) }));
 
 /** A stand-in for an artifact db doc: same get()/set() shape, backed by localStorage. */
 function localSaveRef() {
@@ -743,7 +749,7 @@ const Save = {
     this.writing = true;
     this.status = 'saving';
     try {
-      await this.ref.set({ version: 1, savedAt: Date.now(), party: JSON.parse(JSON.stringify(party)) });
+      await this.ref.set({ version: 1, savedAt: Date.now(), party: packParty(party) });
       this.status = 'saved';
       this.data = null;
     } catch (e) {

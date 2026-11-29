@@ -139,6 +139,33 @@ test('Ascension scales monsters and survives a save', `
   assert(old.ascension === 0 && old.deepest === FINAL_DEPTH, 'old save: ' + old.ascension + ' ' + old.deepest);
 `);
 
+test('Kept floors stay as the party left them, through a save, and are made anew on Ascending', `
+  Settings.data.keepFloors = true;
+  party = createParty(); generateAllFloors();
+  for (let d = 1; d <= FINAL_DEPTH; d++) assert(party.floors[d] && party.floors[d].depth === d, 'floor ' + d + ' not made at the start');
+  enterFloor(3);
+  const three = dungeon, foes = dungeon.entities.filter(e => e.kind === 'enemies' && !e.boss);
+  removeEntity(foes[0]); dungeon.explored[cellKey({ x: 1, y: 1 })] = 1;
+  const door = [...dungeon.doors.values()][0];
+  if (door) { dungeon.grid[door.y][door.x] = MAP.FLOOR; door.open = 0.86; }
+  returnToTown('back');
+  enterFloor(3);
+  assert(dungeon === three && dungeon.entities.filter(e => e.kind === 'exit').length === 1, 'not the same floor, or two ladders');
+  assert(dungeon.entities.filter(e => e.kind === 'enemies' && !e.boss).length === foes.length - 1, 'a beaten group came back');
+  const saved = packParty(party), back = restoreParty(JSON.parse(JSON.stringify(saved)));
+  const f = back.floors[3];
+  assert(Object.keys(back.floors).length === FINAL_DEPTH, 'floors lost on save: ' + Object.keys(back.floors));
+  assert(f.grid.every((row, y) => row.every((v, x) => v === three.grid[y][x])) && f.explored.every((v, i) => v === three.explored[i]), 'map changed on save');
+  assert(f.entities.length === three.entities.length && f.doors.size === three.doors.size && f.doors instanceof Map && f.keys instanceof Set, 'contents changed on save');
+  party = back; enterFloor(3);
+  assert(dungeon.entities.filter(e => e.kind === 'exit').length === 1, 'restored floor got a second ladder');
+  returnToTown('back'); ascend();
+  assert(party.floors[3] && party.floors[3] !== f && Object.keys(party.floors).length === FINAL_DEPTH, 'not made anew on Ascending');
+  Settings.data.keepFloors = false;
+  enterFloor(2); const a = dungeon; returnToTown('back'); enterFloor(2);
+  assert(dungeon !== a && !Object.keys(party.floors).length, 'floors kept with the setting off');
+`);
+
 test('Bounties never ask for a depth below the bottom', `
   party = createParty(); party.deepest = FINAL_DEPTH;
   for (let i = 0; i < 40; i++) { party.offers = []; refillOffers(); assert(!party.offers.some(q => q.kind === 'depth' && q.count > FINAL_DEPTH), JSON.stringify(party.offers)); }

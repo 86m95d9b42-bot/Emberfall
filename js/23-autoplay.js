@@ -482,6 +482,7 @@ const Auto = {
     this.speed = 1;
     const lineup = shuffled(CLASS_ORDER).slice(0, 4);
     party = createParty(lineup);
+    generateAllFloors();
     refillOffers();
     this.stats = { trips: 0, wipes: 0, wins: 0, victories: 0, lineup, problemsAtStart: SIM.problems.length, playedMs: 0, victoryAtMs: [] };
     this.clock = { last: performance.now() };

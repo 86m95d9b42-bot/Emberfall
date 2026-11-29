@@ -67,6 +67,7 @@ function returnToTown(message) {
   party.buffs = {};
   refreshAllHeroes();
   refreshRecruits();                                       // new faces at the Guild after every trip
+  tidyFloor();                                             // a kept floor waits as the party left it
   dungeon = null;
   goToTown(message);
 }

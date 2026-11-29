@@ -9,7 +9,7 @@
    ========================================================================= */
 
 const Settings = {
-  data: { master: 0.8, music: 0.55, sfx: 0.85, speed: 1, fastEnemies: false, difficulty: 'normal', tips: true, seen: {}, mix: {} },
+  data: { master: 0.8, music: 0.55, sfx: 0.85, speed: 1, fastEnemies: false, difficulty: 'normal', keepFloors: true, tips: true, seen: {}, mix: {} },
   load() {
     try {
       const saved = JSON.parse(window.localStorage.getItem('emberfall-settings') || window.localStorage.getItem('wardens-grid-settings') || 'null');
@@ -470,7 +470,7 @@ const SFX = {
   burst: (t, o) => { SND.thud(t, { freq: 70, dur: 0.6, gain: 0.7, pan: o.pan, rev: 0.4 }); SND.noise(t, { type: 'lowpass', freq: 1500, freqEnd: 150, dur: 0.7, gain: 0.6, pan: o.pan, rev: 0.4 }); SFX.poison(t + 0.1, o); },
   heroFall: (t, o) => { SFX.death(t, o); SND.bell(t + 0.2, 220, { ratio: 1.5, index: 1, dur: 2, gain: 0.08, rev: 0.8 }); },
   pit: (t, o) => { SND.tone(t, { type: 'sine', freq: 900, freqEnd: 120, dur: 0.6, gain: 0.1, pan: o.pan, rev: 0.5 }); SND.thud(t + 0.6, { freq: 60, dur: 0.4, gain: 0.3, rev: 0.7 }); },
-  step: (t, o) => SND.noise(t, { type: 'bandpass', freq: vary(o.surface === 'splash' ? 900 : o.surface === 'dirt' ? 500 : 750, 0.15), q: o.surface === 'splash' ? 1 : 2, dur: o.surface === 'splash' ? 0.18 : 0.07, gain: o.soft ? 0.08 : 0.16, pan: o.pan, rev: 0.25 }),
+  step: (t, o) => SND.noise(t, { type: 'bandpass', freq: vary({ splash: 900, dirt: 500, wood: 340, metal: 1700 }[o.surface] || 750, 0.15), q: { splash: 1, wood: 4, metal: 7 }[o.surface] || 2, dur: { splash: 0.18, metal: 0.12, wood: 0.09 }[o.surface] || 0.07, gain: o.soft ? 0.08 : 0.16, pan: o.pan, rev: 0.25 }),
 
   // skills
   fireball: (t, o) => {
@@ -1163,7 +1163,7 @@ function drawGear() {
 }
 
 function drawSettings() {
-  const box = { x: 230, y: 70, w: 540, h: 500 };
+  const box = { x: 230, y: 40, w: 540, h: 556 };
   ctx.fillStyle = 'rgba(5,3,10,.6)'; ctx.fillRect(0, 0, CONFIG.width, CONFIG.height);
   UI.area({ x: 0, y: 0, w: CONFIG.width, h: CONFIG.height }, { onClick: () => {}, sound: false });
   roundRectPath(ctx, box.x, box.y, box.w, box.h, 14);
@@ -1206,6 +1206,10 @@ function drawSettings() {
   label('Difficulty', 'Applies to new battles');
   drawText(DIFFICULTY[s.difficulty].about, right, y + 30, { size: 11, color: COLOR.muted, weight: 500 });
   choice(Object.entries(DIFFICULTY).map(([id, d]) => [id, d.label]), s.difficulty, v => Settings.set('difficulty', v));
+  y += 58;
+  label('Dungeon floors', s.keepFloors ? 'Stay as you left them' : 'New each visit');
+  choice([[true, 'Kept'], [false, 'New each visit']], s.keepFloors, v => Settings.set('keepFloors', v));
+  drawText(s.keepFloors ? 'All floors are made at the start; cleared rooms stay cleared.' : 'Each trip down makes the floor anew.', right, y + 30, { size: 11, color: COLOR.muted, weight: 500 });
   y += 58;
   label('Tutorial tips', s.tips ? 'First-time hints' : 'Hidden');
   choice([[true, 'On'], [false, 'Off']], s.tips, v => Settings.set('tips', v));

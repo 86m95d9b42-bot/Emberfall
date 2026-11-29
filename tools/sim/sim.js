@@ -86,7 +86,7 @@ function simEncounter(depth, { boss = null, enemies = null } = {}) {
       terrain: 'room', theme, party, depth, context: 'dungeon', group: { boss: true, bossType: type } };
   }
   const group = enemies || rollEnemyGroup(depth);
-  return { label: 'Depth ' + depth + ' ' + group.join('+'), enemies: group, boss: null, terrain: Math.random() < 0.5 ? 'room' : 'corridor',
+  return { label: 'Depth ' + depth + ' ' + group.join('+'), enemies: group, boss: null, terrain: 'room',
     theme, party, depth, context: 'dungeon', group: { enemies: group } };
 }
 `;

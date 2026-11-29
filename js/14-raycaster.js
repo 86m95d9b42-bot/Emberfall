@@ -29,23 +29,6 @@ function valueNoise(x, y, cell, seed) {
   return lerp(lerp(h(0, 0), h(1, 0), sx), lerp(h(0, 1), h(1, 1), sx), sy);
 }
 
-function brickTexture(base, seed, moss = 0) {
-  return makeTexture((x, y) => {
-    const row = y >> 4, offset = row & 1 ? 16 : 0;
-    const bx = (x + offset) & 31, by = y & 15, id = ((x + offset) >> 5) + row * 5;
-    const grain = hash(x, y, seed) * 0.16 - 0.08;
-    if (by < 2 || bx < 2) return base.map(c => c * (0.32 + grain));            // mortar
-    let v = 0.8 + hash(id, row, seed) * 0.32 + grain;
-    if (by === 2 || bx === 2) v *= 1.12;                                        // lit top edge
-    if (by >= 14 || bx >= 30) v *= 0.8;                                         // shadowed bottom edge
-    let col = base.map(c => c * v);
-    if (moss && valueNoise(x, y, 8, seed + 5) + (y / 64) * 0.25 > 0.78 - moss * 0.2) {
-      col = [col[0] * 0.45 + 30, col[1] * 0.45 + 62, col[2] * 0.45 + 22];
-    }
-    return col;
-  });
-}
-
 function flagstoneTexture(base = [74, 68, 80]) {
   return makeTexture((x, y) => {
     const fx = x & 31, fy = y & 31, id = (x >> 5) + (y >> 5) * 2;
@@ -53,29 +36,6 @@ function flagstoneTexture(base = [74, 68, 80]) {
     if (fx < 2 || fy < 2) return [22, 19, 26];
     let v = 0.82 + hash(id, 3, 78) * 0.25 + grain + (valueNoise(x, y, 16, 79) - 0.5) * 0.2;
     if (hash(x >> 2, y >> 2, 80 + id) > 0.97) v *= 0.6;                         // chips
-    return base.map(c => c * v);
-  });
-}
-
-function ceilingTexture() {
-  return makeTexture((x, y) => {
-    const grain = hash(x, y, 91) * 0.2;
-    if ((y & 31) < 5) return [46 + grain * 40, 32 + grain * 30, 22 + grain * 20];   // wooden beams
-    const v = 0.65 + valueNoise(x, y, 8, 92) * 0.45 + grain;
-    return [34 * v, 30 * v, 40 * v];
-  });
-}
-
-/** Rough cave rock: blotchy noise with dark seams. */
-function rockTexture(base, seed, glow = false) {
-  return makeTexture((x, y) => {
-    const n = valueNoise(x, y, 16, seed) * 0.55 + valueNoise(x, y, 8, seed + 1) * 0.3 + valueNoise(x, y, 4, seed + 4) * 0.15 + hash(x, y, seed) * 0.1;
-    const ridge = Math.abs(valueNoise(x, y, 16, seed + 2) - valueNoise(x, y, 16, seed + 3));   // thin, wandering cracks
-    let v = 0.5 + n * 0.65;
-    if (ridge < 0.025) {
-      if (glow) return [230 + n * 25, 90 + n * 70, 20];                                          // lava veins
-      v *= 0.55;
-    }
     return base.map(c => c * v);
   });
 }
@@ -246,24 +206,376 @@ function doorCrossing(door, px, py, rdx, rdy, mx, my) {
   return t > 0 && frac >= 0 && frac < 1 ? { t, frac } : null;
 }
 
-/** Wall, floor and ceiling textures for a theme, built the first time it's seen. */
-function texturesFor(theme) {
+/* ---- the seven wall styles (each floor uses one: see WALL_STYLE_BY_DEPTH) ---- */
+
+/**
+ * Irregular stones that tile every 64 px: for a pixel, the nearest of some jittered points (its stone's id),
+ * how far it is from that point (d1) and how close it is to the seam with the next stone (edge).
+ */
+function stoneCells(cells, seed, squash = 1) {
+  const size = 64 / cells, points = [];
+  for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
+    points.push({ x: (i + 0.15 + hash(i, j, seed) * 0.7) * size, y: (j + 0.15 + hash(i, j, seed + 1) * 0.7) * size, id: j * cells + i });
+  }
+  return (x, y) => {
+    let d1 = Infinity, d2 = Infinity, id = 0;
+    for (const p of points) for (let oy = -64; oy <= 64; oy += 64) for (let ox = -64; ox <= 64; ox += 64) {
+      const d = Math.hypot(x - p.x - ox, (y - p.y - oy) * squash);
+      if (d < d1) { d2 = d1; d1 = d; id = p.id; } else if (d < d2) d2 = d;
+    }
+    return { d1, edge: d2 - d1, id, size };
+  };
+}
+
+/** Large irregular blocks with chisel marks and cracks. */
+function roughStoneTexture(base, seed, lava = false) {
+  const cell = stoneCells(4, seed, 1.25);
+  return makeTexture((x, y) => {
+    const { edge, id } = cell(x, y);                                            // edge is 0 on the seam between two blocks
+    const n = valueNoise(x, y, 8, seed + 2) * 0.5 + valueNoise(x, y, 4, seed + 3) * 0.3 + hash(x, y, seed) * 0.2;
+    if (lava && edge < 1.1 && valueNoise(x, y, 16, seed + 9) > 0.45) return [200 + n * 50, 70 + n * 60, 16];   // lava in some of the seams
+    if (edge < 1.6) return base.map(c => c * (0.22 + n * 0.12));
+    let v = 0.62 + hash(id, 9, seed) * 0.3 + (n - 0.5) * 0.45;
+    if (edge < 3.2) v *= 0.72;                                                  // the block's worn rim
+    if (((x * 2 + y + id * 7) % 9) === 0 && hash(x >> 2, y >> 2, seed + id) > 0.55) v *= 0.8;   // chisel marks
+    if (Math.abs(valueNoise(x, y, 16, seed + 5 + id) - 0.5) < 0.012) v *= 0.5;                   // hairline cracks
+    return base.map(c => c * v);
+  });
+}
+
+/** Running-bond red brick with pale mortar. */
+function redBrickTexture(base, seed) {
+  const mortar = [96, 88, 80];
+  return makeTexture((x, y) => {
+    const row = y >> 3, offset = row & 1 ? 8 : 0;
+    const bx = (x + offset) & 15, by = y & 7, id = ((x + offset) >> 4) + row * 5;
+    const grain = hash(x, y, seed) * 0.18 - 0.09;
+    if (by === 0 || bx === 0) return mortar.map(c => c * (0.8 + grain));
+    let v = 0.74 + hash(id, row, seed) * 0.36 + grain + (valueNoise(x, y, 8, seed + 1) - 0.5) * 0.15;
+    if (by === 1) v *= 1.1;
+    if (by === 7 || bx === 15) v *= 0.78;
+    const tone = hash(id, row, seed + 3);                                       // some bricks browner, some redder
+    return [base[0] * v, base[1] * v * (0.9 + tone * 0.25), base[2] * v * (0.9 + tone * 0.2)];
+  });
+}
+
+/** Smooth pale slabs with soft grey veins and a polished sheen. */
+function marbleTexture(base, seed) {
+  return makeTexture((x, y) => {
+    const slab = (x >> 5) + (y >> 5) * 2;
+    if ((x & 31) === 0 || (y & 31) === 0) return base.map(c => c * 0.62);     // fine joints between slabs
+    const warp = valueNoise(x, y, 16, seed + slab) * 22 + valueNoise(x, y, 8, seed + 7) * 6;
+    const vein = Math.pow(Math.abs(Math.sin((x * 0.7 + y * 0.45 + warp) / 4.2)), 0.18);
+    const fine = Math.abs(Math.sin((x * 0.3 - y * 0.8 + warp * 1.6) / 2.6)) < 0.06 ? 0.86 : 1;
+    const sheen = 1 + 0.08 * Math.cos(((x & 31) - (y & 31)) / 9);
+    const v = (0.72 + vein * 0.26) * fine * sheen + hash(x, y, seed) * 0.03;
+    return [base[0] * v, base[1] * v, base[2] * (v * 0.98 + 0.02)];
+  });
+}
+
+/** Vertical planks with grain, knots and gaps, between a top rail and a skirting board. */
+function woodPanelTexture(base, seed) {
+  return makeTexture((x, y) => {
+    const plank = x >> 3, px = x & 7;
+    const grainNoise = valueNoise(x, y, 8, seed + plank) * 10;
+    if (y < 5 || y >= 58) {                                                     // horizontal rails
+      const edge = y === 4 || y === 58 ? 0.55 : y === 0 || y === 63 ? 0.7 : 1;
+      const g = 0.8 + Math.sin((x + grainNoise) / 2.2) * 0.07;
+      return base.map(c => c * 0.86 * g * edge);
+    }
+    if (px === 0) return base.map(c => c * 0.3);                                // gap between planks
+    let v = 0.72 + hash(plank, 1, seed) * 0.24;
+    v *= 0.9 + Math.sin((y * 0.5 + grainNoise + px * 0.8 + plank * 13) / 1.6) * 0.08;   // grain lines
+    if (px === 1) v *= 1.12; else if (px === 7) v *= 0.82;
+    const kx = 4 + plank * 8, ky = 12 + hash(plank, 2, seed) * 40;            // the odd knot
+    if (hash(plank, 3, seed) > 0.6) { const d = Math.hypot(x - kx, (y - ky) * 0.6); if (d < 2.6) v *= 0.55 + d * 0.12; }
+    return base.map(c => c * v);
+  });
+}
+
+/** Neatly cut grey blocks in courses, with thin mortar and a bevelled edge. */
+function masonryTexture(base, seed) {
+  return makeTexture((x, y) => {
+    const row = y >> 4, offset = row & 1 ? 16 : 0;
+    const bx = (x + offset) & 31, by = y & 15, id = ((x + offset) >> 5) + row * 3;
+    const grain = hash(x, y, seed) * 0.12 - 0.06;
+    if (by === 0 || bx === 0) return base.map(c => c * 0.42);
+    let v = 0.84 + hash(id, row, seed) * 0.16 + grain + (valueNoise(x, y, 4, seed + id) - 0.5) * 0.12;
+    if (by === 1 || bx === 1) v *= 1.14;                                       // bevel catches the light
+    if (by === 15 || bx === 31) v *= 0.72;
+    if (hash(x >> 1, y >> 1, seed + 40 + id) > 0.985) v *= 0.7;               // pits in the stone
+    return base.map(c => c * v);
+  });
+}
+
+/** Smooth mottled plaster with a few hairline cracks and a painted dado band. */
+function stuccoTexture(base, seed) {
+  return makeTexture((x, y) => {
+    const n = valueNoise(x, y, 16, seed) * 0.5 + valueNoise(x, y, 8, seed + 1) * 0.3 + valueNoise(x, y, 4, seed + 2) * 0.2;
+    let v = 0.82 + (n - 0.5) * 0.22 + hash(x, y, seed) * 0.04;
+    const wander = valueNoise(x, y, 8, seed + 6) * 0.25;
+    if (Math.abs(valueNoise(x, y, 16, seed + 3) + wander - 0.62) < 0.007 && valueNoise(x, y, 16, seed + 4) > 0.5) v *= 0.6;   // a few hairline cracks
+    if (y >= 50) {                                                              // the dado: a darker painted band
+      if (y === 50 || y === 51) return base.map(c => c * 0.55);
+      return [base[0] * v * 0.62, base[1] * v * 0.52, base[2] * v * 0.44];
+    }
+    if (valueNoise(x, y, 16, seed + 5) > 0.74) v *= 0.9;                       // damp patches
+    return base.map(c => c * v);
+  });
+}
+
+/** Dark riveted metal panels, brushed, with seams and a vent grille. */
+function metalTexture(base, seed) {
+  return makeTexture((x, y) => {
+    const panel = (x >> 5) + (y >> 5) * 2, px = x & 31, py = y & 31;
+    if (px === 0 || py === 0) return [14, 15, 18];
+    if (px === 1 || py === 1) return base.map(c => c * 1.3);                   // lit edge
+    if (px === 31 || py === 31) return base.map(c => c * 0.5);
+    const rivet = [[4, 4], [27, 4], [4, 27], [27, 27]].some(([rx, ry]) => Math.hypot(px - rx, py - ry) < 1.8);
+    if (rivet) return base.map(c => c * (px < 16 ? 1.6 : 1.35));
+    if (panel === 1 && px > 8 && px < 24 && py > 9 && py < 23 && (py & 3) < 2) return [10, 11, 13];   // vent slots
+    let v = 0.85 + valueNoise(x, y * 8, 8, seed + panel) * 0.12 + hash(x, y, seed) * 0.06;            // brushed streaks
+    v += (hash(panel, 1, seed) - 0.5) * 0.12;
+    return base.map(c => c * v);
+  });
+}
+
+/* ---- floors to go with each wall style ---- */
+
+/** Rounded cobbles, domed in the middle, set in dark gaps. */
+function cobblestoneTexture(base, seed) {
+  const cell = stoneCells(6, seed, 1);
+  return makeTexture((x, y) => {
+    const { d1, edge, id, size } = cell(x, y);
+    if (edge < 1.4) return [26, 23, 22];
+    const dome = 1 - Math.min(1, d1 / (size * 0.75)) ** 2 * 0.45;               // lit on top, darker towards the gaps
+    const v = (0.62 + hash(id, 4, seed) * 0.3) * dome + hash(x, y, seed) * 0.08 + (d1 < size * 0.25 && (x + y) % 5 === 0 ? 0.08 : 0);
+    const tone = hash(id, 5, seed);
+    return [base[0] * v * (0.92 + tone * 0.16), base[1] * v, base[2] * v * (1.08 - tone * 0.16)];
+  });
+}
+
+/** Irregular fitted slabs, cracked, with slime in some of the seams. */
+function irregularFlagstoneTexture(base, seed) {
+  const cell = stoneCells(3, seed, 1);
+  return makeTexture((x, y) => {
+    const { edge, id } = cell(x, y);
+    if (edge < 1.3) return valueNoise(x, y, 8, seed + 3) > 0.6 ? [34, 52, 26] : [22, 20, 24];   // seams, some mossy
+    let v = 0.76 + hash(id, 6, seed) * 0.22 + (valueNoise(x, y, 8, seed + id) - 0.5) * 0.18 + hash(x, y, seed) * 0.06;
+    if (edge < 2.6) v *= 0.82;                                                  // worn, slightly sunken edges
+    if (Math.abs(valueNoise(x, y, 16, seed + 7 + id) - 0.5) < 0.01) v *= 0.55;   // cracks
+    return base.map(c => c * v);
+  });
+}
+
+/** Floorboards laid lengthways, staggered, with nail heads. */
+function woodFloorTexture(base, seed) {
+  return makeTexture((x, y) => {
+    const board = y >> 3, by = y & 7, shift = (hash(board, 1, seed) * 64) | 0, bx = (x + shift) & 63, plank = board * 2 + (bx >> 5);
+    if (by === 0 || (bx & 31) === 0) return base.map(c => c * 0.28);
+    const grain = valueNoise(x, y * 4, 8, seed + plank) * 8;
+    let v = 0.7 + hash(plank, 2, seed) * 0.26;
+    v *= 0.9 + Math.sin((x * 0.25 + grain + plank * 11) / 1.4) * 0.07;
+    if (by === 1) v *= 1.1; else if (by === 7) v *= 0.8;
+    if (((bx & 31) === 3 || (bx & 31) === 28) && (by === 2 || by === 5)) v *= 0.45;   // nails
+    return base.map(c => c * v);
+  });
+}
+
+/** Polished slabs in a two-tone checker. */
+function marbleFloorTexture(base, seed) {
+  const light = marbleTexture(base, seed), dark = marbleTexture([112, 118, 116], seed + 31);
+  return makeTexture((x, y) => {
+    const tex = ((x >> 5) + (y >> 5)) & 1 ? dark : light, i = (y * 64 + x) * 3;
+    return [tex[i], tex[i + 1], tex[i + 2]];
+  });
+}
+
+/** Glazed square tiles in a pattern, with a small diamond inlay where four meet. */
+function tileFloorTexture(base, seed) {
+  const accent = [150, 72, 50];
+  return makeTexture((x, y) => {
+    const tx = x & 15, ty = y & 15, tile = (x >> 4) + (y >> 4) * 4;
+    if (tx === 0 || ty === 0) return [60, 54, 48];                              // grout
+    const cx = Math.min(tx, 16 - tx), cy = Math.min(ty, 16 - ty);
+    if (cx + cy < 5) return accent.map(c => c * 0.85);                         // the corner diamonds
+    const col = ((x >> 4) + (y >> 4)) & 1 ? base : base.map((c, k) => c * 0.55 + accent[k] * 0.45);
+    let v = 0.86 + hash(tile, 3, seed) * 0.1 + hash(x, y, seed) * 0.04;
+    if (tx === 1 || ty === 1) v *= 1.1; else if (tx === 15 || ty === 15) v *= 0.85;
+    if (Math.abs(tx - ty) < 0.8 && tx > 3 && tx < 9) v *= 1.12;                // a glint of glaze
+    return col.map(c => c * v);
+  });
+}
+
+/** A steel grate: crossed bars over a dark drop, in a solid frame. */
+function grateFloorTexture(base, seed) {
+  return makeTexture((x, y) => {
+    const px = x & 31, py = y & 31;
+    if (px < 2 || py < 2) return base.map(c => c * (px === 0 || py === 0 ? 0.5 : 1.15));   // frame
+    const gx = px & 5, gy = py & 5;
+    if (gx > 1 && gy > 1) return [9 + hash(x, y, seed) * 6, 9, 11];          // the dark beneath
+    const v = 0.85 + (gx === 0 || gy === 0 ? 0.25 : 0) + hash(x, y, seed) * 0.1;
+    return base.map(c => c * v);
+  });
+}
+
+/**
+ * Molten lava with dark crusts drifting on it, in `frames` frames that loop. Returns the colour frames and,
+ * for each, how much every pixel glows (0–255) so it shines through the dark.
+ */
+function lavaFloorFrames(seed, frames = 6) {
+  const out = { colour: [], glow: [] };
+  for (let f = 0; f < frames; f++) {
+    const glow = new Uint8Array(64 * 64), phase = (f / frames) * Math.PI * 2;
+    out.colour.push(makeTexture((x, y) => {
+      // Two noise fields cross-fade around a loop, so the flow repeats without a jump.
+      const a = valueNoise(x, y, 16, seed) * 0.6 + valueNoise(x, y, 8, seed + 1) * 0.4;
+      const b = valueNoise(x, y, 16, seed + 2) * 0.6 + valueNoise(x, y, 8, seed + 3) * 0.4;
+      const n = a * (0.5 + 0.5 * Math.cos(phase)) + b * (0.5 - 0.5 * Math.cos(phase));
+      const heat = clamp((0.56 - n) * 5, 0, 1);                                  // low ground is molten
+      glow[y * 64 + x] = Math.round(heat * 230);
+      if (heat <= 0) { const v = 0.5 + hash(x, y, seed) * 0.2 + n * 0.3; return [58 * v, 44 * v, 40 * v]; }   // cooled crust
+      return [lerp(90, 255, heat), lerp(30, 150 + 60 * Math.sin(phase + x / 9), heat), lerp(20, 30, heat)];
+    }));
+    out.glow.push(glow);
+  }
+  return out;
+}
+
+/* ---- ceilings to go with each wall style ---- */
+
+/** Planks overhead, crossed by heavy beams. */
+function woodCeilingTexture(base, seed) {
+  return makeTexture((x, y) => {
+    if ((y & 31) < 7) { const v = 0.55 + Math.sin((x + valueNoise(x, y, 8, seed) * 8) / 2) * 0.05 - ((y & 31) === 6 ? 0.2 : 0); return base.map(c => c * v); }
+    if ((x & 7) === 0) return base.map(c => c * 0.22);
+    const v = 0.5 + hash(x >> 3, 1, seed) * 0.15 + Math.sin((y * 0.4 + valueNoise(x, y, 8, seed + 1) * 9) / 1.5) * 0.04;
+    return base.map(c => c * v);
+  });
+}
+
+/** Sunken square panels with raised marble frames. */
+function cofferedCeilingTexture(base, seed) {
+  const stone = marbleTexture(base, seed);
+  return makeTexture((x, y) => {
+    const px = x & 31, py = y & 31, i = (y * 64 + x) * 3, t = [stone[i], stone[i + 1], stone[i + 2]];
+    const rim = Math.min(px, py, 31 - px, 31 - py);
+    if (rim < 4) return t.map(c => c * (rim === 0 ? 0.5 : 0.82));             // the frame
+    if (rim < 6) return t.map(c => c * (px < 16 && py < 16 ? 0.5 : 0.62));    // the step down into the panel
+    return t.map(c => c * 0.68);
+  });
+}
+
+/** Smooth plaster between dark timber beams. */
+function plasterCeilingTexture(base, seed) {
+  return makeTexture((x, y) => {
+    if ((x & 31) < 6) { const v = 0.32 + Math.sin((y + valueNoise(x, y, 8, seed) * 6) / 2) * 0.04 + ((x & 31) === 0 ? -0.1 : 0); return [96 * v, 64 * v, 40 * v].map(c => c * 2); }
+    const v = 0.7 + (valueNoise(x, y, 16, seed) - 0.5) * 0.16 + hash(x, y, seed) * 0.03;
+    return base.map(c => c * v);
+  });
+}
+
+/** Metal panels overhead with a pipe running across. */
+function metalCeilingTexture(base, seed) {
+  const panels = metalTexture(base.map(c => c * 0.8), seed);
+  return makeTexture((x, y) => {
+    if (y >= 26 && y <= 35) {
+      const d = Math.abs(y - 30.5) / 5;
+      const v = 0.55 + (1 - d * d) * 0.6 - ((x & 15) < 2 ? 0.25 : 0);          // round pipe, with joints
+      return [104 * v, 98 * v, 90 * v];
+    }
+    const i = (y * 64 + x) * 3;
+    return [panels[i], panels[i + 1], panels[i + 2]];
+  });
+}
+
+/** Rock overhead lit red from the lava below. */
+function emberCeilingTexture(base, seed) {
+  return makeTexture((x, y) => {
+    const n = valueNoise(x, y, 16, seed) * 0.6 + valueNoise(x, y, 8, seed + 1) * 0.3 + hash(x, y, seed) * 0.1;
+    const v = 0.45 + n * 0.5, red = valueNoise(x, y, 16, seed + 4) * 0.5;
+    return [base[0] * v + 70 * red, base[1] * v + 18 * red, base[2] * v];
+  });
+}
+
+/** Footstep sounds for each floor. */
+const FLOOR_SOUND = { wood: 'wood', grate: 'metal', dirt: 'dirt' };
+
+/**
+ * The wall style of every floor, by depth: each look from the seven, matched to its theme
+ * (red brick in the cellars and the drowned sewers, marble and plaster in the crypt, and so on).
+ * Each style brings its own floor and ceiling.
+ */
+const WALL_STYLE_BY_DEPTH = [null, 'redBrick', 'wood', 'rough', 'masonry', 'marble', 'stucco', 'redBrick', 'masonry', 'metal', 'roughLava'];
+const WALL_STYLES = {
+  redBrick:  { color: [150, 72, 54],   make: redBrickTexture,
+               floor: 'cobble', floorColor: [118, 110, 104], ceiling: (c, s) => redBrickTexture(c.map(v => v * 0.55), s + 50) },
+  wood:      { color: [126, 84, 50],   make: woodPanelTexture,
+               floor: 'wood', floorColor: [132, 92, 56], ceiling: woodCeilingTexture },
+  rough:     { color: [112, 98, 84],   make: (c, s) => roughStoneTexture(c, s),
+               floor: 'dirt', floorColor: [100, 82, 62], ceiling: c => rockCeilingTexture(c) },
+  masonry:   { color: [146, 146, 150], make: masonryTexture,
+               floor: 'flagstone', floorColor: [112, 110, 112], ceiling: (c, s) => masonryTexture(c.map(v => v * 0.55), s + 50) },
+  marble:    { color: [224, 218, 206], make: marbleTexture,
+               floor: 'marble', floorColor: [214, 208, 196], ceiling: (c, s) => cofferedCeilingTexture(c.map(v => v * 0.8), s + 50) },
+  stucco:    { color: [196, 180, 150], make: stuccoTexture,
+               floor: 'tile', floorColor: [204, 190, 160], ceiling: (c, s) => plasterCeilingTexture(c.map(v => v * 0.8), s + 50) },
+  metal:     { color: [76, 82, 92],    make: metalTexture, stain: [118, 64, 34],   // rust where other walls grow moss
+               floor: 'grate', floorColor: [92, 96, 104], ceiling: metalCeilingTexture },
+  roughLava: { color: [74, 60, 56],    make: (c, s) => roughStoneTexture(c, s, true),
+               floor: 'lava', floorColor: [58, 44, 40], ceiling: emberCeilingTexture },
+};
+
+/** A floor texture of the given kind; on a flooded level, with puddles of standing water. */
+function floorTextureFor(kind, base, seed, wet) {
+  const tex = kind === 'cobble' ? cobblestoneTexture(base, seed) : kind === 'wood' ? woodFloorTexture(base, seed)
+    : kind === 'flagstone' ? irregularFlagstoneTexture(base, seed) : kind === 'marble' ? marbleFloorTexture(base, seed)
+    : kind === 'tile' ? tileFloorTexture(base, seed) : kind === 'grate' ? grateFloorTexture(base, seed)
+    : themedFloorTexture('dirt', base);
+  if (!wet) return tex;
+  return makeTexture((x, y) => {
+    const i = (y * 64 + x) * 3, t = [tex[i], tex[i + 1], tex[i + 2]];
+    const p = valueNoise(x, y, 16, seed + 90);
+    if (p > 0.64) { const s = 0.5 + (p - 0.64) * 1.5; return [t[0] * 0.35 + 30 * s, t[1] * 0.4 + 58 * s, t[2] * 0.45 + 72 * s]; }
+    return t.map((c, k) => c * (k === 2 ? 0.95 : 0.88));                       // everything a little damp
+  });
+}
+const wallStyleFor = depth => WALL_STYLE_BY_DEPTH[((depth - 1) % 10) + 1] || 'masonry';
+
+/** A copy of a texture with blotches of moss (or rust) creeping down from the top, or simply darker. */
+function stainedTexture(tex, seed, stain = [40, 70, 30]) {
+  return makeTexture((x, y) => {
+    const i = (y * 64 + x) * 3, t = [tex[i], tex[i + 1], tex[i + 2]];
+    if (valueNoise(x, y, 8, seed) + (1 - y / 64) * 0.3 > 0.82) return t.map((c, k) => c * 0.45 + stain[k] * 0.6);
+    return t.map(c => c * 0.94);
+  });
+}
+const darkerTexture = (tex, k) => makeTexture((x, y) => { const i = (y * 64 + x) * 3; return [tex[i] * k, tex[i + 1] * k, tex[i + 2] * k]; });
+
+/** Wall, floor and ceiling textures for a floor (its theme and depth), built the first time they are seen. */
+function texturesFor(theme, depth = 1) {
   Ray.themeTextures = Ray.themeTextures || {};
-  if (Ray.themeTextures[theme.id]) return Ray.themeTextures[theme.id];
-  const c = theme.wallColor, seed = theme.id.length * 13;
-  const wall = theme.wall === 'rock' ? rockTexture(c, seed) : theme.wall === 'basalt' ? rockTexture(c, seed, true) : brickTexture(c, seed);
+  const styleId = wallStyleFor(depth), key = `${theme.id}:${styleId}`;
+  if (Ray.themeTextures[key]) return Ray.themeTextures[key];
+  const style = WALL_STYLES[styleId], c = style.color, seed = theme.id.length * 13 + styleId.length * 7;
+  const wall = style.make(c, seed);
   const set = {
     [MAP.WALL]: wall,
-    [MAP.MOSSY]: theme.wall === 'brick' ? brickTexture(c.map(v => v * 0.93), seed + 12, 1) : rockTexture(c.map(v => v * 0.9), seed + 12),
-    [MAP.DARK]: theme.wall === 'brick' ? brickTexture(c.map(v => v * 0.66), seed + 26) : rockTexture(c.map(v => v * 0.66), seed + 26, theme.wall === 'basalt'),
+    [MAP.MOSSY]: stainedTexture(wall, seed + 12, style.stain),
+    [MAP.DARK]: darkerTexture(style.make(c, seed + 26), 0.68),
     [MAP.LOCKED]: doorTexture(),
     [MAP.DOOR]: woodDoorTexture(),
     [MAP.GATE]: gateTexture(),
     [MAP.SECRET]: secretTexture(wall),
-    floor: themedFloorTexture(theme.floor, theme.floorColor),
-    ceiling: theme.ceiling === 'beams' ? ceilingTexture() : rockCeilingTexture(c),
+    ceiling: style.ceiling(c, seed),
   };
-  return (Ray.themeTextures[theme.id] = set);
+  if (style.floor === 'lava') {
+    const lava = lavaFloorFrames(seed + 60);
+    set.floorFrames = lava.colour;
+    set.floorGlow = lava.glow;
+    set.floor = lava.colour[0];
+  } else set.floor = floorTextureFor(style.floor, style.floorColor, seed + 60, theme.floor === 'wet');
+  return (Ray.themeTextures[key] = set);
 }
 
 /** A sprite pre-rendered at nine brightness levels, so distant things fade into the dark. */
@@ -474,7 +786,7 @@ function initRaycaster() {
 function renderRaycast(now) {
   if (!Ray.ready) initRaycaster();
   const { w, h, zbuf } = Ray, data = Ray.image.data, grid = dungeon.grid, n = DUNGEON.size;
-  const theme = themeById(dungeon.theme), textures = texturesFor(theme), [tr, tg, tb] = theme.light;
+  const theme = themeById(dungeon.theme), textures = texturesFor(theme, dungeon.depth), [tr, tg, tb] = theme.light;
   const pose = viewPose(now);
   const dirX = Math.cos(pose.a), dirY = Math.sin(pose.a);
   const planeX = -dirY * Ray.fov, planeY = dirX * Ray.fov;
@@ -483,7 +795,10 @@ function renderRaycast(now) {
 
   // Floor and ceiling, one screen row at a time.
   const rd0x = dirX - planeX, rd0y = dirY - planeY, rd1x = dirX + planeX, rd1y = dirY + planeY;
-  const floorTex = textures.floor, ceilTex = textures.ceiling;
+  // A lava floor moves (its frames loop) and glows by its own light, so it shines out of the dark.
+  const frame = textures.floorFrames ? Math.floor(now / 220) % textures.floorFrames.length : -1;
+  const floorTex = frame >= 0 ? textures.floorFrames[frame] : textures.floor, glowMap = frame >= 0 ? textures.floorGlow[frame] : null;
+  const ceilTex = textures.ceiling;
   for (let y = half; y < h; y++) {
     const rowDist = half / (y - half + 0.5);
     const stepX = rowDist * (rd1x - rd0x) / w, stepY = rowDist * (rd1y - rd0y) / w;
@@ -492,7 +807,11 @@ function renderRaycast(now) {
     let fi = y * w * 4, ci = (h - 1 - y) * w * 4;
     for (let x = 0; x < w; x++) {
       const t = ((((fy * 64) | 0) & 63) * 64 + (((fx * 64) | 0) & 63)) * 3;
-      data[fi] = floorTex[t] * lr; data[fi + 1] = floorTex[t + 1] * lg; data[fi + 2] = floorTex[t + 2] * lb; data[fi + 3] = 255;
+      if (glowMap) {
+        const g = glowMap[t / 3] / 255;
+        data[fi] = floorTex[t] * Math.max(lr, g); data[fi + 1] = floorTex[t + 1] * Math.max(lg, g * 0.9); data[fi + 2] = floorTex[t + 2] * Math.max(lb, g * 0.8);
+      } else { data[fi] = floorTex[t] * lr; data[fi + 1] = floorTex[t + 1] * lg; data[fi + 2] = floorTex[t + 2] * lb; }
+      data[fi + 3] = 255;
       data[ci] = ceilTex[t] * lr; data[ci + 1] = ceilTex[t + 1] * lg; data[ci + 2] = ceilTex[t + 2] * lb; data[ci + 3] = 255;
       fi += 4; ci += 4; fx += stepX; fy += stepY;
     }

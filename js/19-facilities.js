@@ -743,6 +743,7 @@ function pickClass(cls) {
 
 function beginAdventure() {
   party = createParty(creation.picks, creation.names);
+  generateAllFloors();
   refillOffers();
   refreshRecruits();
   Save.data = null;

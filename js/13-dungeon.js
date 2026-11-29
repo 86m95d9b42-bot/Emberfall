@@ -667,19 +667,90 @@ const groupAt = (x, y) => dungeon.entities.find(e => e.kind === 'enemies' && e.x
 const removeEntity = entity => { const i = dungeon.entities.indexOf(entity); if (i >= 0) dungeon.entities.splice(i, 1); };
 const BLOCKING = ['shrine', 'merchant', 'lever'];          // walk into these to use them; they stay put
 
+/* ---- kept floors ----
+   With the "Dungeon floors: Kept" setting, every floor of a game is made when the game starts (and again
+   on Ascending) and stays as the party left it: beaten monsters stay beaten, opened chests and doors stay
+   open and the map stays drawn. The floors are saved with the party. With it off, each visit is a new floor. */
+
+const keepFloors = () => Settings.data.keepFloors !== false;
+
+/** Make every floor of the dungeon for a new game or a new Ascension (only when floors are kept). */
+function generateAllFloors(p = party) {
+  p.floors = {};
+  if (!keepFloors()) return;
+  for (let depth = 1; depth <= FINAL_DEPTH; depth++) p.floors[depth] = generateFloor(depth);
+}
+
+/** The floor at this depth: the kept one if there is one, otherwise a new one (kept for next time). */
+function floorFor(depth) {
+  if (!keepFloors()) { party.floors = {}; return generateFloor(depth); }
+  if (!party.floors) party.floors = {};
+  return party.floors[depth] || (party.floors[depth] = generateFloor(depth));
+}
+
+/** Leaving a floor: finish anything halfway done, so it is tidy when the party comes back. */
+function tidyFloor() {
+  if (!dungeon) return;
+  for (const door of dungeon.doors.values()) if (door.opening) finishDoor(door);
+  dungeon.overlay = null;
+}
+
+/** A floor as plain data for the save. */
+function packFloor(f) {
+  return {
+    depth: f.depth, theme: f.theme, grid: f.grid.map(row => row.join('')), rooms: f.rooms, start: f.start,
+    entities: f.entities, explored: Array.from(f.explored).join(''), keys: [...f.keys], spotted: [...f.spotted],
+    doors: [...f.doors.values()].map(({ x, y, kind, color, gate, vault, axis, open }) => ({ x, y, kind, color, gate, vault, axis, open })),
+    pillars: f.pillars, lockOrder: f.lockOrder, blocked: [...(f.blocked || [])],
+  };
+}
+
+/** A saved floor back into a live one, or null if it doesn't fit this version of the game (it is then made anew). */
+function unpackFloor(depth, s) {
+  const n = DUNGEON.size;
+  if (!s || typeof s !== 'object' || s.depth !== depth || s.theme !== themeFor(depth).id) return null;
+  if (!Array.isArray(s.grid) || s.grid.length !== n || !Array.isArray(s.doors) || !Array.isArray(s.entities)
+    || typeof s.explored !== 'string' || s.explored.length !== n * n || !s.start || !inMap(s.start.x, s.start.y)) return null;
+  const grid = s.grid.map(row => Array.from(String(row), Number));
+  if (grid.some(row => row.length !== n || row.some(v => !(v >= 0 && v <= MAP.PILLAR)))) return null;
+  return {
+    depth, theme: s.theme, grid, rooms: Array.isArray(s.rooms) ? s.rooms : [], start: { x: s.start.x, y: s.start.y },
+    entities: s.entities.filter(e => e && typeof e === 'object' && typeof e.kind === 'string' && inMap(e.x, e.y)),
+    explored: Uint8Array.from(s.explored, c => (c === '1' ? 1 : 0)), keys: new Set(s.keys || []), spotted: new Set(s.spotted || []),
+    overlay: null, doors: new Map(s.doors.filter(d => d && inMap(d.x, d.y)).map(d => [cellKey(d), { ...d, opening: null }])),
+    pillars: Array.isArray(s.pillars) ? s.pillars : [], lockOrder: Array.isArray(s.lockOrder) ? s.lockOrder : [],
+    blocked: new Set(s.blocked || []), attempts: 0,
+  };
+}
+
+const packFloors = floors => Object.fromEntries(Object.entries(floors || {}).map(([depth, f]) => [depth, packFloor(f)]));
+
+function unpackFloors(saved) {
+  const floors = {};
+  if (!saved || typeof saved !== 'object') return floors;
+  for (let depth = 1; depth <= FINAL_DEPTH; depth++) {
+    try { const f = unpackFloor(depth, saved[depth]); if (f) floors[depth] = f; } catch (e) { /* made anew when needed */ }
+  }
+  return floors;
+}
+
 function enterFloor(depth) {
-  dungeon = generateFloor(depth);
+  dungeon = floorFor(depth);
+  dungeon.overlay = null;
+  for (const e of dungeon.entities) { e.rx = e.x; e.ry = e.y; }
   const { x, y } = dungeon.start;
   const dir = Math.max(0, STEP.findIndex(([dx, dy]) => !isSolid(x + dx, y + dy)));   // face an open side
   explorer = { x, y, dir, angle: dir * Math.PI / 2, anim: null, queued: null, transition: null, message: null, bump: 0 };
-  dungeon.entities.unshift({ kind: 'exit', x, y, rx: x, ry: y });            // the ladder home
+  const back = dungeon.entities.some(e => e.kind === 'exit');                 // a kept floor the party has been on before
+  if (!back) dungeon.entities.unshift({ kind: 'exit', x, y, rx: x, ry: y });  // the ladder home
   party.deepest = Math.max(party.deepest, depth);
   revealAround();
   screen = 'explore';
   Tutorial.trigger('explore');
   const theme = themeById(dungeon.theme);
   const first = depth === 1 || themeFor(depth - 1).id !== theme.id;
-  showMessage(depth === 1 ? 'The party enters the dungeon. Find the stairs down.'
+  if (back) showMessage(`Depth ${depth}, just as the party left it. The ladder home is here.`, 3800);
+  else showMessage(depth === 1 ? 'The party enters the dungeon. Find the stairs down.'
     : isFinalDepth(depth) ? `Depth ${depth}, the bottom of the dungeon. The Ember King waits in his throne room. A ladder behind you leads home.`
     : first ? `Depth ${depth}: ${theme.name}. A ladder behind you leads home.` : `Depth ${depth}. A ladder behind you leads home.`, isFinalDepth(depth) ? 5200 : 3800);
   Save.request();
@@ -728,7 +799,8 @@ function exploreCommand(command) {
 
   const from = { x: explorer.x, y: explorer.y };
   explorer.x = nx; explorer.y = ny;
-  const surface = ({ caves: 'dirt', flooded: Math.random() < 0.5 ? 'splash' : 'stone' }[dungeon.theme] || 'stone');
+  const floorKind = WALL_STYLES[wallStyleFor(dungeon.depth)].floor;
+  const surface = dungeon.theme === 'flooded' && Math.random() < 0.5 ? 'splash' : FLOOR_SOUND[floorKind] || 'stone';
   Sound.play('step', { surface }); Sound.play('step', { surface, delay: 0.11, soft: true });
   return animateExplorer(from.x, from.y, explorer.angle, 190, finishStep);
 }
@@ -996,16 +1068,15 @@ function beginEncounter(group, ambush) {
   return CONFIG.headless ? launchEncounter() : null;
 }
 
-/** Build the battle from the group and the actual corridors and rooms around where it was met. */
+/** Build the battle from the group met. Every fight is on an open room layout, wherever in the dungeon it happens. */
 function launchEncounter() {
   const { group } = explorer.transition;
   explorer.transition = null;
-  const inRoom = group.boss || !!roomAt(dungeon, group.x, group.y);
   return startBattle({
     label: `Depth ${dungeon.depth} · ${groupName(group)}`,
     enemies: group.enemies,
     boss: group.boss ? { type: group.bossType || 'ogre', cell: { c: 9, r: 3 }, hp: bossHp(dungeon.depth, group.bossType || 'ogre') } : null,
-    terrain: inRoom ? 'room' : 'corridor',
+    terrain: 'room',                             // open, even when met in a corridor (corridor fights were too cramped)
     map: null,                                   // battles use the open arena layouts (traced maze maps were too cramped)
     theme: dungeon.theme,
     party,
