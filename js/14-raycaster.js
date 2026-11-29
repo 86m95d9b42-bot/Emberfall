@@ -961,17 +961,90 @@ function paintLever(g, w, h, pulled) {
   if (!pulled) softGlow(g, tipX, tipY, 20, 'rgba(255,180,74,.45)');
 }
 
-function paintPillar(g, w, h) {
-  const shaft = g.createLinearGradient(8, 0, w - 8, 0);
-  shaft.addColorStop(0, '#3e3848'); shaft.addColorStop(0.35, '#8a8296'); shaft.addColorStop(0.6, '#6a6478'); shaft.addColorStop(1, '#2e2a36');
-  g.fillStyle = shaft; g.fillRect(12, 16, w - 24, h - 32);
-  g.strokeStyle = 'rgba(0,0,0,.25)'; g.lineWidth = 1;
-  for (let x = 18; x < w - 14; x += 7) { g.beginPath(); g.moveTo(x, 18); g.lineTo(x, h - 18); g.stroke(); }   // fluting
-  for (const [y, hh] of [[0, 10], [8, 8], [h - 16, 8], [h - 10, 10]]) {                                   // capital and base
-    const grad = g.createLinearGradient(0, 0, w, 0);
-    grad.addColorStop(0, '#4a4456'); grad.addColorStop(0.4, '#9a92a6'); grad.addColorStop(1, '#3a3444');
-    g.fillStyle = grad; g.fillRect(y === 8 || y === h - 16 ? 6 : 2, y, y === 8 || y === h - 16 ? w - 12 : w - 4, hh);
+/**
+ * Columns to go with each wall style: related to the floor but not the same. The shaft is wrapped
+ * in the style's own material, nudged toward the floor's colour; the trim is a different stone or
+ * metal; and each style adds its own detail.
+ *   tint  – how far the shaft leans toward the floor colour
+ *   trim  – capital and base colour       cap – 'classic' (stepped), 'ornate' (scrolls), 'band', 'none'
+ *   bands – iron bands round the shaft     glow – embers at the top    stripe – a painted band
+ *   upright – turn the material on its side (wood grain runs up the post)
+ */
+const PILLAR_STYLES = {
+  redBrick:  { tint: 0.3,  trim: [168, 150, 126], cap: 'classic' },
+  wood:      { tint: 0.25, trim: [70, 64, 66], cap: 'band', bands: true, upright: true },
+  rough:     { tint: 0.4,  trim: [92, 78, 64], cap: 'none', rough: true },
+  masonry:   { tint: 0.2,  trim: [176, 172, 168], cap: 'classic' },
+  marble:    { tint: 0.15, trim: [200, 176, 120], cap: 'ornate', flutes: true },
+  stucco:    { tint: 0.2,  trim: [168, 92, 64], cap: 'classic', stripe: [52, 96, 120] },
+  metal:     { tint: 0.15, trim: [118, 64, 34], cap: 'band', bands: true, rivets: true },
+  roughLava: { tint: 0.3,  trim: [40, 32, 30], cap: 'none', rough: true, glow: true },
+};
+
+/** The material wrapped round a column: the style's wall texture, or a plainer one where that has big features. */
+function pillarMaterial(styleId, style, seed) {
+  if (styleId === 'wood') return woodFloorTexture(style.color, seed);                       // a post: grain up and down
+  if (styleId === 'stucco') return stuccoTexture(style.floorColor, seed);
+  return style.make(style.color, seed);
+}
+
+function paintStylePillar(g, w, h, styleId) {
+  const style = WALL_STYLES[styleId], look = PILLAR_STYLES[styleId] || PILLAR_STYLES.masonry;
+  const tex = pillarMaterial(styleId, style, 41 + styleId.length * 5);
+  const tint = [0, 1, 2].map(k => lerp(1, style.floorColor[k] / Math.max(1, style.color[k]), look.tint));
+  const x0 = look.rough ? 9 : 12, x1 = w - x0, top = 16, bottom = h - 16, sw = x1 - x0;
+  const texelsAcross = sw * Math.PI / 2 / (h / 64);                                          // half the round, at the walls' texel size
+  const img = g.createImageData(w, h), d = img.data;
+  for (let y = top; y < bottom; y++) {
+    const wobble = look.rough ? (valueNoise(0, y, 8, 47) - 0.5) * 5 : 0;                  // hewn, not turned
+    for (let x = x0; x < x1; x++) {
+      const t = (x - x0 + 0.5) / sw * 2 - 1, edge = look.rough ? Math.abs(t) * sw / 2 > sw / 2 - Math.abs(wobble) * (t > 0 ? 1 : 0.6) : false;
+      if (edge) continue;
+      const angle = Math.asin(clamp(t, -1, 1));
+      const a = Math.floor((angle / Math.PI + 0.5) * texelsAcross) & 63, b = Math.floor(y / h * 64) & 63;
+      const i = (look.upright ? a * 64 + b : b * 64 + a) * 3;
+      let light = 0.28 + 0.9 * Math.max(0, Math.cos(angle + 0.45));                         // lit from the left
+      if (look.flutes && Math.abs(Math.sin(angle * 6)) > 0.88) light *= 0.72;
+      if (styleId === 'marble' || styleId === 'metal') light += Math.max(0, Math.cos(angle + 0.6)) ** 18 * 0.4;   // a sheen
+      let rgb = [0, 1, 2].map(k => tex[i + k] * tint[k] * light);
+      if (look.stripe && y > top + 14 && y < top + 22) rgb = look.stripe.map(c => c * light);
+      const p = (y * w + x) * 4;
+      d[p] = clamp(rgb[0], 0, 255); d[p + 1] = clamp(rgb[1], 0, 255); d[p + 2] = clamp(rgb[2], 0, 255); d[p + 3] = 255;
+    }
   }
+  g.putImageData(img, 0, 0);
+
+  const trimFill = (x, y, ww, hh, k = 1) => {
+    const grad = g.createLinearGradient(x, 0, x + ww, 0), c = look.trim;
+    grad.addColorStop(0, shade(c, 0.55 * k)); grad.addColorStop(0.35, shade(c, 1.15 * k)); grad.addColorStop(1, shade(c, 0.42 * k));
+    g.fillStyle = grad; g.fillRect(x, y, ww, hh);
+  };
+  if (look.cap === 'classic' || look.cap === 'ornate') {                                     // stepped capital and base
+    trimFill(2, 0, w - 4, 9); trimFill(6, 8, w - 12, 8, 0.9);
+    trimFill(6, h - 16, w - 12, 7, 0.9); trimFill(2, h - 10, w - 4, 10);
+    if (look.cap === 'ornate') for (const s of [-1, 1]) {                                     // scrolls at the corners
+      g.strokeStyle = shade(look.trim, 0.5); g.lineWidth = 2;
+      g.beginPath(); g.arc(w / 2 + s * (w / 2 - 7), 10, 4, 0, TAU); g.stroke();
+    }
+  } else if (look.cap === 'band') {
+    trimFill(x0 - 2, top - 4, sw + 4, 6); trimFill(x0 - 4, bottom - 2, sw + 8, 10);
+  } else {                                                                                   // rough: a few stones heaped at the foot
+    for (let i = 0; i < 5; i++) {
+      g.fillStyle = shade(look.trim, 0.6 + hash(i, 1, 50) * 0.5);
+      g.beginPath(); g.ellipse(6 + i * (w - 12) / 4, h - 6 - hash(i, 2, 50) * 4, 6 + hash(i, 3, 50) * 3, 5, 0, 0, TAU); g.fill();
+    }
+    if (look.glow) { g.fillStyle = 'rgba(255,110,30,.5)'; g.fillRect(x0, top - 2, sw, 2); }
+  }
+  if (look.bands) for (const y of [top + 22, bottom - 30]) {                                 // iron bands
+    trimFill(x0 - 1, y, sw + 2, 5, 0.9);
+    if (look.rivets) for (let x = x0 + 3; x < x1 - 2; x += 5) { g.fillStyle = shade(look.trim, 1.5); g.fillRect(x, y + 2, 1.5, 1.5); }
+  }
+}
+
+/** The column sprite for a wall style, built the first time it is seen. */
+function pillarSprite(styleId) {
+  const key = 'pillar:' + styleId;
+  return Ray.sprites[key] || (Ray.sprites[key] = makeSprite(46, SPRITE_PX_PER_CELL, (g, w, h) => paintStylePillar(g, w, h, styleId), 2));
 }
 
 function paintKey(g, w, h) {
@@ -1020,6 +1093,7 @@ function paintTrap(g, w, h) {
 }
 
 function spriteFor(entity) {
+  if (entity.kind === 'pillar') return pillarSprite(wallStyleFor(dungeon.depth));
   if (entity.sprite) return entity.sprite;
   const S = Ray.sprites;
   if (entity.kind === 'chest') return (entity.sprite = S.chest);
@@ -1047,7 +1121,6 @@ function initRaycaster() {
     key: makeSprite(80, 60, paintKey, 4),
     lever: makeSprite(90, 90, (g, w, h) => paintLever(g, w, h, false), 4),
     leverPulled: makeSprite(90, 90, (g, w, h) => paintLever(g, w, h, true), 4),
-    pillar: makeSprite(46, SPRITE_PX_PER_CELL, paintPillar, 2),
     shrine: makeSprite(120, 130, paintShrine, 4),
     merchant: makeSprite(200, 150, paintMerchant, 3),
     trap: makeSprite(110, 50, paintTrap, 2),

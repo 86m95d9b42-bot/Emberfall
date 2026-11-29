@@ -186,144 +186,336 @@ function drawExplorePanel(now) {
   }
 }
 
-/* ---- the party's map: a close-up in the side panel, and a full-screen map with a legend ---- */
+/* ---- the party's map: a close-up in the side panel, and a full-screen map with a key ----
+   Drawn like a map inked on parchment: unexplored rock is bare parchment, the explored floor is
+   pale stone cut into it, and walls are dark ridges along its edges. Things are marked with small
+   inked symbols, the same ones the key shows. */
+
+const PARCH = {
+  ink: '#3a2614', inkSoft: '#6a4a2a', wall: '#4a3220', edge: '#8a6a44',
+  title: '#4a2c12', text: '#3a2614', faint: '#7a5a3a', frame: '#5a3a1c', frameLight: '#8a6038',
+};
 
 const MAP_COLORS = {
-  floor: '#4a4358', room: '#544b66', wall: '#1c1824', door: '#9a6a3a', gate: '#9aa4b8', secret: '#8a6aff', pillar: '#b8b0c8',
-  enemies: '#ff5a4a', boss: '#ff9a3c', chest: '#ffd35a', fountain: '#5ac8ff', stairs: '#ffffff', exit: '#7dff9a',
-  shrine: '#c08aff', merchant: '#5affd0', trap: '#ff3ad0', lever: '#ffb44a', leverPulled: '#7dff9a', party: COLOR.gold,
+  door: '#7a4a22', gate: '#5a5e6a', secret: '#7a3fb0', pillar: '#6a5236',
+  enemies: '#b3261e', boss: '#d4561a', chest: '#d9a21c', fountain: '#2a78b8', stairs: '#3a2614', exit: '#2f8a3a',
+  shrine: '#7a3fb0', merchant: '#1f8a78', trap: '#b0207a', lever: '#c07a18', leverPulled: '#2f8a3a', party: '#ffffff',
 };
+
+const serifFont = (size, weight = 700) => `${weight} ${size}px Georgia, "Palatino Linotype", "Times New Roman", serif`;
+function drawSerif(text, x, y, { size = 14, color = PARCH.text, align = 'left', weight = 700 } = {}) {
+  ctx.font = serifFont(size, weight); ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = 'alphabetic';
+  ctx.fillText(text, x, y);
+}
+
+/** Parchment and pale floor stone, as repeating patterns (made once). */
+const MapArt = { patterns: null };
+function mapPatterns() {
+  if (MapArt.patterns) return MapArt.patterns;
+  const make = (paint) => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d'), img = g.createImageData(64, 64);
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+      const [r, gg, b] = paint(x, y), p = (y * 64 + x) * 4;
+      img.data[p] = clamp(r, 0, 255); img.data[p + 1] = clamp(gg, 0, 255); img.data[p + 2] = clamp(b, 0, 255); img.data[p + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    return ctx.createPattern(c, 'repeat');
+  };
+  const parchment = make((x, y) => {
+    const n = valueNoise(x, y, 32, 201) * 0.5 + valueNoise(x, y, 16, 202) * 0.3 + valueNoise(x, y, 8, 203) * 0.15 + hash(x, y, 204) * 0.08;
+    const k = 0.74 + n * 0.32 - (hash(x >> 1, y >> 1, 205) > 0.985 ? 0.18 : 0);
+    return [196 * k, 160 * k, 108 * k];
+  });
+  const stone = make((x, y) => {
+    const n = valueNoise(x, y, 16, 211) * 0.5 + valueNoise(x, y, 8, 212) * 0.3 + hash(x, y, 213) * 0.2;
+    const k = 0.9 + n * 0.16 - (hash(x, y, 214) > 0.97 ? 0.08 : 0);
+    return [226 * k, 206 * k, 160 * k];
+  });
+  return (MapArt.patterns = { parchment, stone });
+}
+
+/** The way through a door cell: 'x' when the passage runs east–west, 'y' when north–south. */
+const doorwayAxis = (x, y) => { const d = dungeon.doors.get(cellKey({ x, y })); return (d && d.axis) || doorAxis(dungeon.grid, x, y) || 'x'; };
+
+/** One map symbol, centred on (cx, cy) in a square `s` wide. Shared by the map and its key. */
+function drawMapIcon(kind, cx, cy, s, opts = {}) {
+  const r = s * 0.32, ink = PARCH.ink;
+  ctx.lineWidth = Math.max(1, s * 0.08); ctx.strokeStyle = ink; ctx.lineJoin = 'round';
+  const blob = (fill, rad = r) => { ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(cx, cy, rad, 0, TAU); ctx.fill(); ctx.stroke(); };
+  switch (kind) {
+    case 'enemies': {                                                       // a little horned head
+      ctx.fillStyle = MAP_COLORS.enemies; ctx.beginPath();
+      ctx.moveTo(cx - r, cy - r * 1.1); ctx.lineTo(cx - r * 0.45, cy - r * 0.45); ctx.lineTo(cx + r * 0.45, cy - r * 0.45); ctx.lineTo(cx + r, cy - r * 1.1);
+      ctx.lineTo(cx + r * 0.9, cy + r * 0.2); ctx.quadraticCurveTo(cx, cy + r * 1.3, cx - r * 0.9, cy + r * 0.2); ctx.closePath(); ctx.fill(); ctx.stroke();
+      return;
+    }
+    case 'boss': {                                                          // a star
+      ctx.fillStyle = MAP_COLORS.boss; ctx.beginPath();
+      for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i & 1 ? r * 0.6 : r * 1.45; ctx.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+      ctx.closePath(); ctx.fill(); ctx.stroke(); return;
+    }
+    case 'chest':
+      ctx.fillStyle = MAP_COLORS.chest; ctx.fillRect(cx - r, cy - r * 0.7, r * 2, r * 1.4); ctx.strokeRect(cx - r, cy - r * 0.7, r * 2, r * 1.4);
+      ctx.beginPath(); ctx.moveTo(cx - r, cy - r * 0.15); ctx.lineTo(cx + r, cy - r * 0.15); ctx.stroke(); return;
+    case 'fountain':
+      blob(MAP_COLORS.fountain);
+      ctx.strokeStyle = 'rgba(220,240,255,.9)'; ctx.lineWidth = Math.max(1, s * 0.06); ctx.beginPath(); ctx.arc(cx, cy, r * 0.45, 0, TAU); ctx.stroke(); return;
+    case 'stairs': {                                                        // steps going down
+      ctx.fillStyle = ink;
+      for (let i = 0; i < 3; i++) ctx.fillRect(cx - r * 1.1 + i * r * 0.75, cy - r * 1.05 + i * r * 0.7, r * 2.2 - i * r * 0.75, r * 0.5);
+      return;
+    }
+    case 'exit': {                                                          // a ladder
+      ctx.strokeStyle = MAP_COLORS.exit; ctx.lineWidth = Math.max(1.2, s * 0.1);
+      ctx.beginPath(); ctx.moveTo(cx - r * 0.6, cy - r * 1.2); ctx.lineTo(cx - r * 0.6, cy + r * 1.2); ctx.moveTo(cx + r * 0.6, cy - r * 1.2); ctx.lineTo(cx + r * 0.6, cy + r * 1.2);
+      for (let i = -1; i <= 1; i++) { ctx.moveTo(cx - r * 0.6, cy + i * r * 0.7); ctx.lineTo(cx + r * 0.6, cy + i * r * 0.7); }
+      ctx.stroke(); return;
+    }
+    case 'shrine':
+      ctx.fillStyle = MAP_COLORS.shrine; ctx.beginPath(); ctx.moveTo(cx, cy - r * 1.2); ctx.lineTo(cx + r * 1.05, cy + r * 0.85); ctx.lineTo(cx - r * 1.05, cy + r * 0.85); ctx.closePath(); ctx.fill(); ctx.stroke(); return;
+    case 'merchant':
+      blob(MAP_COLORS.merchant);
+      ctx.fillStyle = '#f0d070'; ctx.beginPath(); ctx.arc(cx, cy, r * 0.4, 0, TAU); ctx.fill(); return;
+    case 'trap':
+      ctx.strokeStyle = MAP_COLORS.trap; ctx.lineWidth = Math.max(1.4, s * 0.12);
+      ctx.beginPath(); ctx.moveTo(cx - r, cy - r); ctx.lineTo(cx + r, cy + r); ctx.moveTo(cx + r, cy - r); ctx.lineTo(cx - r, cy + r); ctx.stroke(); return;
+    case 'key': {
+      ctx.fillStyle = KEY_COLORS[opts.color || 'bronze'].color;
+      ctx.beginPath(); ctx.moveTo(cx, cy - r * 1.3); ctx.lineTo(cx + r * 1.3, cy); ctx.lineTo(cx, cy + r * 1.3); ctx.lineTo(cx - r * 1.3, cy); ctx.closePath(); ctx.fill(); ctx.stroke(); return;
+    }
+    case 'lever': case 'leverPulled': {
+      const tilt = kind === 'lever' ? -0.5 : 0.5;
+      ctx.strokeStyle = ink; ctx.lineWidth = Math.max(1.2, s * 0.1);
+      ctx.beginPath(); ctx.moveTo(cx, cy + r); ctx.lineTo(cx + Math.sin(tilt) * r * 1.6, cy + r - Math.cos(tilt) * r * 1.6); ctx.stroke();
+      ctx.lineWidth = Math.max(1, s * 0.08);
+      blob(MAP_COLORS[kind], r * 0.55); return;
+    }
+    case 'pillar': {
+      ctx.fillStyle = MAP_COLORS.pillar; ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,240,210,.45)'; ctx.beginPath(); ctx.arc(cx - r * 0.3, cy - r * 0.3, r * 0.35, 0, TAU); ctx.fill(); return;
+    }
+    case 'party': {
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(opts.angle || 0);
+      ctx.fillStyle = MAP_COLORS.party; ctx.lineWidth = Math.max(1.2, s * 0.09);
+      ctx.beginPath(); ctx.moveTo(r * 1.5, 0); ctx.lineTo(-r * 1.05, -r * 1.05); ctx.lineTo(-r * 0.5, 0); ctx.lineTo(-r * 1.05, r * 1.05); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore(); return;
+    }
+    default: blob(MAP_COLORS[kind] || '#fff');
+  }
+}
+
+/** A door, locked door or gate across a passage centred on (cx, cy): a bar from wall to wall. */
+function drawDoorwayAt(tile, door, cx, cy, s, opened, axis) {
+  const across = s * 1.05, thick = Math.max(2, s * 0.24);
+  const bar = (fill, w = thick) => {
+    const [bx, by, bw, bh] = axis === 'x' ? [cx - w / 2, cy - across / 2, w, across] : [cx - across / 2, cy - w / 2, across, w];
+    ctx.fillStyle = fill; ctx.fillRect(bx, by, bw, bh); ctx.strokeStyle = PARCH.ink; ctx.lineWidth = 1; ctx.strokeRect(bx, by, bw, bh);
+  };
+  if (opened) {                                                           // an open door leaves its posts at the walls
+    ctx.fillStyle = MAP_COLORS.door; const p = s * 0.16;
+    if (axis === 'x') { ctx.fillRect(cx - thick / 2, cy - across / 2, thick, p); ctx.fillRect(cx - thick / 2, cy + across / 2 - p, thick, p); }
+    else { ctx.fillRect(cx - across / 2, cy - thick / 2, p, thick); ctx.fillRect(cx + across / 2 - p, cy - thick / 2, p, thick); }
+    return;
+  }
+  if (tile === MAP.GATE) {
+    bar(MAP_COLORS.gate);
+    ctx.fillStyle = '#c8ccd8';
+    for (let i = 1; i < 4; i++) {
+      const t = -across / 2 + across * i / 4;
+      if (axis === 'x') ctx.fillRect(cx - thick / 2 - 1, cy + t - 0.5, thick + 2, 1); else ctx.fillRect(cx + t - 0.5, cy - thick / 2 - 1, 1, thick + 2);
+    }
+    return;
+  }
+  if (tile === MAP.LOCKED) {
+    bar(KEY_COLORS[door ? door.color : 'gold'].color, thick * 1.2);
+    ctx.fillStyle = PARCH.ink; ctx.beginPath(); ctx.arc(cx, cy, Math.max(1.2, s * 0.08), 0, TAU); ctx.fill();
+    return;
+  }
+  bar(MAP_COLORS.door);
+}
 
 /**
  * Draw the explored part of the floor at `s` pixels per cell, with the map's (0,0) at (ox, oy).
- * Only cells from (x0,y0) to (x1,y1) are drawn. Unexplored cells stay dark.
+ * Only cells from (x0,y0) to (x1,y1) are drawn. `bg` is the screen rectangle to cover with parchment.
  */
-function drawPartyMap(ox, oy, s, x0, y0, x1, y1, now) {
-  const n = DUNGEON.size;
-  for (let y = Math.max(0, y0); y <= Math.min(n - 1, y1); y++) for (let x = Math.max(0, x0); x <= Math.min(n - 1, x1); x++) {
-    if (!dungeon.explored[cellKey({ x, y })]) continue;
-    const tile = dungeon.grid[y][x], door = dungeon.doors.get(cellKey({ x, y }));
-    const open = tile === MAP.FLOOR || tile === MAP.PILLAR;
-    ctx.fillStyle = open ? (roomAt(dungeon, x, y) ? MAP_COLORS.room : MAP_COLORS.floor)
-      : tile === MAP.LOCKED ? KEY_COLORS[door ? door.color : 'gold'].color
-      : tile === MAP.DOOR ? MAP_COLORS.door : tile === MAP.GATE ? MAP_COLORS.gate
-      : tile === MAP.SECRET && dungeon.spotted.has(cellKey({ x, y })) ? MAP_COLORS.secret : MAP_COLORS.wall;
-    ctx.fillRect(ox + x * s, oy + y * s, s, s);
-    if (open && door && s >= 8) {                                        // an opened door leaves its frame
-      ctx.fillStyle = 'rgba(154,106,58,.55)'; ctx.fillRect(ox + x * s, oy + y * s, s, 2); ctx.fillRect(ox + x * s, oy + y * s + s - 2, s, 2);
-    }
-    if (tile === MAP.PILLAR) { ctx.fillStyle = MAP_COLORS.pillar; ctx.beginPath(); ctx.arc(ox + x * s + s / 2, oy + y * s + s / 2, s * 0.32, 0, TAU); ctx.fill(); }
-    if (tile === MAP.GATE && s >= 8) { ctx.fillStyle = '#2a2434'; for (let i = 1; i < 4; i++) ctx.fillRect(ox + x * s + i * s / 4 - 0.5, oy + y * s, 1, s); }
-    if (tile === MAP.LOCKED && s >= 8) { ctx.fillStyle = '#1a120a'; ctx.fillRect(ox + x * s + s / 2 - 1, oy + y * s + s * 0.3, 2, s * 0.4); }
+function drawPartyMap(ox, oy, s, x0, y0, x1, y1, now, bg) {
+  const n = DUNGEON.size, grid = dungeon.grid, { parchment, stone } = mapPatterns();
+  const xa = Math.max(0, x0), ya = Math.max(0, y0), xb = Math.min(n - 1, x1), yb = Math.min(n - 1, y1);
+  const seen = (x, y) => inMap(x, y) && !!dungeon.explored[cellKey({ x, y })];
+  const passable = t => t === MAP.FLOOR || t === MAP.PILLAR || t === MAP.DOOR || t === MAP.LOCKED || t === MAP.GATE;
+  const open = (x, y) => inMap(x, y) && passable(grid[y][x]);
+
+  ctx.save();
+  ctx.translate(ox, oy);                                                  // patterns move with the map
+  if (bg) { ctx.fillStyle = parchment; ctx.fillRect(bg.x - ox, bg.y - oy, bg.w, bg.h); }
+
+  // Each explored floor cell reaches a little way into the walls around it, so walls between two
+  // passages come out as thin ridges, but never into floor that has not been seen yet.
+  const e = s * 0.24, band = s * 0.24, cells = [];
+  for (let y = Math.max(0, ya - 1); y <= Math.min(n - 1, yb + 1); y++) for (let x = Math.max(0, xa - 1); x <= Math.min(n - 1, xb + 1); x++) {
+    if (!seen(x, y) || !open(x, y)) continue;
+    const grow = STEP.map(([dx, dy]) => (open(x + dx, y + dy) && !seen(x + dx, y + dy) ? 0 : 1));   // east, south, west, north
+    cells.push({ x, y, grow });
   }
-  for (const e of dungeon.entities) {
-    if (e.x < x0 || e.x > x1 || e.y < y0 || e.y > y1 || !dungeon.explored[cellKey(e)] || e.hidden) continue;
-    const cx = ox + e.x * s + s / 2, cy = oy + e.y * s + s / 2;
-    if (e.kind === 'key') {
-      ctx.fillStyle = KEY_COLORS[e.color].color;
-      ctx.beginPath(); ctx.moveTo(cx, cy - s * 0.42); ctx.lineTo(cx + s * 0.42, cy); ctx.lineTo(cx, cy + s * 0.42); ctx.lineTo(cx - s * 0.42, cy); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
-    } else if (e.kind === 'lever') {
-      ctx.fillStyle = e.pulled ? MAP_COLORS.leverPulled : MAP_COLORS.lever;
-      ctx.fillRect(cx - 1.5, cy - s * 0.38, 3, s * 0.76); ctx.beginPath(); ctx.arc(cx, cy - s * 0.38, s * 0.2, 0, TAU); ctx.fill();
-    } else if (e.kind === 'stairs') {
-      ctx.fillStyle = MAP_COLORS.stairs;
-      for (let i = 0; i < 3; i++) ctx.fillRect(ox + e.x * s + s * 0.15 + i * s * 0.25, oy + e.y * s + s * 0.2 + i * s * 0.2, s * 0.6 - i * s * 0.25 + 1, s * 0.2);
-    } else {
-      ctx.fillStyle = e.boss ? MAP_COLORS.boss : MAP_COLORS[e.kind] || '#fff';
-      const r = e.boss ? s * 0.48 : e.kind === 'trap' ? s * 0.2 : s * 0.32;
-      ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill();
+  const cellPath = (extra, dx = 0, dy = 0) => {
+    ctx.beginPath();
+    for (const { x, y, grow } of cells) {
+      const l = x * s - grow[2] * extra, t = y * s - grow[3] * extra;
+      ctx.rect(l + dx, t + dy, (x + 1) * s + grow[0] * extra - l, (y + 1) * s + grow[1] * extra - t);
+    }
+  };
+  ctx.fillStyle = PARCH.wall; cellPath(e + band); ctx.fill();           // the walls: a dark ridge round the floor
+  ctx.save();
+  cellPath(e); ctx.clip();
+  ctx.fillStyle = PARCH.edge; ctx.fillRect(xa * s - s, ya * s - s, (xb - xa + 3) * s, (yb - ya + 3) * s);   // the walls' shadow on the floor
+  ctx.fillStyle = stone; cellPath(e, s * 0.1, s * 0.1); ctx.fill();
+  if (s >= 10) {                                                          // flagstones in rooms
+    ctx.strokeStyle = 'rgba(110,80,40,.18)'; ctx.lineWidth = 1;
+    for (const { x, y } of cells) if (roomAt(dungeon, x, y)) ctx.strokeRect(x * s + 0.5, y * s + 0.5, s - 1, s - 1);
+  }
+  ctx.restore();
+
+  for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) {
+    if (!seen(x, y)) continue;
+    const tile = grid[y][x], key = cellKey({ x, y }), door = dungeon.doors.get(key);
+    if (tile === MAP.DOOR || tile === MAP.LOCKED || tile === MAP.GATE) drawDoorwayAt(tile, door, x * s + s / 2, y * s + s / 2, s, false, doorwayAxis(x, y));
+    else if (tile === MAP.FLOOR && door && s >= 8) drawDoorwayAt(tile, door, x * s + s / 2, y * s + s / 2, s, true, doorwayAxis(x, y));
+    else if (tile === MAP.PILLAR) drawMapIcon('pillar', x * s + s / 2, y * s + s / 2, s);
+    else if (tile === MAP.SECRET && dungeon.spotted.has(key)) {          // a cracked wall the party has noticed
+      ctx.fillStyle = 'rgba(122,63,176,.85)'; ctx.fillRect(x * s + s * 0.2, y * s + s * 0.2, s * 0.6, s * 0.6);
+      ctx.strokeStyle = PARCH.ink; ctx.lineWidth = 1; ctx.strokeRect(x * s + s * 0.2, y * s + s * 0.2, s * 0.6, s * 0.6);
     }
   }
-  const pose = viewPose(now), k = s / 5;                                         // party arrow
-  ctx.save(); ctx.translate(ox + pose.x * s, oy + pose.y * s); ctx.rotate(pose.a); ctx.scale(k, k);
-  ctx.fillStyle = MAP_COLORS.party; ctx.strokeStyle = '#000'; ctx.lineWidth = 1 / k;
-  ctx.beginPath(); ctx.moveTo(5, 0); ctx.lineTo(-3.5, -3.5); ctx.lineTo(-3.5, 3.5); ctx.closePath(); ctx.fill(); ctx.stroke();
+  for (const ent of dungeon.entities) {
+    if (ent.x < xa - 1 || ent.x > xb + 1 || ent.y < ya - 1 || ent.y > yb + 1 || !seen(ent.x, ent.y) || ent.hidden) continue;
+    const kind = ent.kind === 'enemies' && ent.boss ? 'boss' : ent.kind === 'lever' && ent.pulled ? 'leverPulled' : ent.kind;
+    drawMapIcon(kind, ent.x * s + s / 2, ent.y * s + s / 2, s, { color: ent.color });
+  }
+  const pose = viewPose(now);
+  drawMapIcon('party', pose.x * s, pose.y * s, s, { angle: pose.a });
   ctx.restore();
 }
 
 const MINIMAP_RADIUS = 5;                    // cells shown on each side of the party
 const minimapRect = () => { const size = DUNGEON.size * MINIMAP.cell; return { x: PANEL.x + (PANEL.w - size) / 2, y: MINIMAP.y, w: size, h: size }; };
 
+/** A parchment sheet in a dark wooden frame. */
+function drawParchmentFrame(r, pad = 4) {
+  ctx.fillStyle = PARCH.frame; ctx.fillRect(r.x - pad, r.y - pad, r.w + pad * 2, r.h + pad * 2);
+  ctx.strokeStyle = PARCH.frameLight; ctx.lineWidth = 1; ctx.strokeRect(r.x - pad + 0.5, r.y - pad + 0.5, r.w + pad * 2 - 1, r.h + pad * 2 - 1);
+  ctx.strokeStyle = '#1e1208'; ctx.strokeRect(r.x - 0.5, r.y - 0.5, r.w + 1, r.h + 1);
+}
+
 /** The close-up: the party in the middle, five squares each way, following as you walk. Click to open the full map. */
 function drawMinimap(mx, my, now) {
   const r = { x: mx, y: my, w: DUNGEON.size * MINIMAP.cell, h: DUNGEON.size * MINIMAP.cell };
   const s = r.w / (MINIMAP_RADIUS * 2 + 1), pose = viewPose(now);
-  ctx.fillStyle = '#0b0910'; ctx.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
+  const hover = pointInRect(pointer, r);
+  drawParchmentFrame(r, 4);
   ctx.save();
   ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
   const ox = r.x + r.w / 2 - pose.x * s, oy = r.y + r.h / 2 - pose.y * s;
   const cx = Math.floor(pose.x), cy = Math.floor(pose.y), R = MINIMAP_RADIUS + 1;
-  drawPartyMap(ox, oy, s, cx - R, cy - R, cx + R, cy + R, now);
+  drawPartyMap(ox, oy, s, cx - R, cy - R, cx + R, cy + R, now, r);
+  const vignette = ctx.createRadialGradient(r.x + r.w / 2, r.y + r.h / 2, r.w * 0.3, r.x + r.w / 2, r.y + r.h / 2, r.w * 0.75);
+  vignette.addColorStop(0, 'rgba(60,36,14,0)'); vignette.addColorStop(1, 'rgba(60,36,14,.45)');   // browned edges
+  ctx.fillStyle = vignette; ctx.fillRect(r.x, r.y, r.w, r.h);
   ctx.restore();
-  const hover = pointInRect(pointer, r);
-  ctx.strokeStyle = hover ? COLOR.gold : '#3a3150'; ctx.lineWidth = hover ? 2 : 1; ctx.strokeRect(r.x - 1.5, r.y - 1.5, r.w + 3, r.h + 3);
-  ctx.fillStyle = 'rgba(11,9,16,.8)'; ctx.fillRect(r.x, r.y + r.h - 16, r.w, 16);
-  drawText('Click or press M for the full map', r.x + r.w / 2, r.y + r.h - 4, { size: 10, color: hover ? COLOR.gold : COLOR.faint, align: 'center', weight: 600 });
+  if (hover) { ctx.strokeStyle = COLOR.gold; ctx.lineWidth = 2; ctx.strokeRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8); }
+  ctx.fillStyle = 'rgba(58,38,20,.85)'; ctx.fillRect(r.x, r.y + r.h - 16, r.w, 16);
+  drawText('Click or press M for the full map', r.x + r.w / 2, r.y + r.h - 4, { size: 10, color: hover ? COLOR.gold : '#e8d6b0', align: 'center', weight: 600 });
 }
 
 const openMap = () => { if (dungeon && !dungeon.overlay && !explorer.transition) { dungeon.overlay = { kind: 'map' }; Sound.play('click'); } };
 
-/** The full-screen map of everything explored on this floor, with a legend. */
+/** The full-screen map of everything explored on this floor, with its key. */
 function drawFullMap(now) {
   const box = { x: 20, y: 14, w: 960, h: 612 };
   ctx.fillStyle = 'rgba(5,3,10,.8)'; ctx.fillRect(0, 0, CONFIG.width, CONFIG.height);
   UI.area({ x: 0, y: 0, w: CONFIG.width, h: CONFIG.height }, { onClick: () => {}, sound: false });
-  roundRectPath(ctx, box.x, box.y, box.w, box.h, 14);
-  ctx.fillStyle = 'rgba(20,16,32,.98)'; ctx.fill(); ctx.strokeStyle = '#6a5a8c'; ctx.lineWidth = 2; ctx.stroke();
+  roundRectPath(ctx, box.x, box.y, box.w, box.h, 10);                    // a dark wooden board behind the sheets
+  const wood = ctx.createLinearGradient(0, box.y, 0, box.y + box.h);
+  wood.addColorStop(0, '#4a2f18'); wood.addColorStop(1, '#2e1c0e');
+  ctx.fillStyle = wood; ctx.fill(); ctx.strokeStyle = '#8a6038'; ctx.lineWidth = 2; ctx.stroke();
   UI.area(box, { onClick: () => {}, sound: false });
-  const theme = themeById(dungeon.theme);
-  drawText(`Map · Depth ${dungeon.depth} · ${theme.name}`, box.x + 20, box.y + 34, { size: 22, color: COLOR.title, weight: 800 });
-  UI.button({ x: box.x + box.w - 150, y: box.y + 12, w: 80, h: 30 }, 'Close', { size: 13, onClick: closeOverlay });
 
   // the map is sized to fit inside the window with a margin all round
-  const my = box.y + 52, s = Math.floor((box.y + box.h - 18 - my) / DUNGEON.size), mx = box.x + 20, size = DUNGEON.size * s;
-  ctx.fillStyle = '#0b0910'; ctx.fillRect(mx - 3, my - 3, size + 6, size + 6);
-  drawPartyMap(mx, my, s, 0, 0, DUNGEON.size - 1, DUNGEON.size - 1, now);
+  const my = box.y + 22, s = Math.floor((box.y + box.h - 22 - my) / DUNGEON.size), mx = box.x + 22, size = DUNGEON.size * s;
+  const sheet = { x: mx, y: my, w: size, h: size };
+  drawParchmentFrame(sheet, 6);
+  ctx.save(); ctx.beginPath(); ctx.rect(sheet.x, sheet.y, sheet.w, sheet.h); ctx.clip();
+  drawPartyMap(mx, my, s, 0, 0, DUNGEON.size - 1, DUNGEON.size - 1, now, sheet);
+  const vignette = ctx.createRadialGradient(mx + size / 2, my + size / 2, size * 0.35, mx + size / 2, my + size / 2, size * 0.72);
+  vignette.addColorStop(0, 'rgba(60,36,14,0)'); vignette.addColorStop(1, 'rgba(60,36,14,.35)');
+  ctx.fillStyle = vignette; ctx.fillRect(mx, my, size, size);
+  ctx.restore();
 
-  const px = mx + size + 24, pw = box.x + box.w - px - 20;
-  let y = box.y + 70;
+  // the key, on its own sheet
+  const key = { x: mx + size + 26, y: my, w: box.x + box.w - (mx + size + 26) - 22, h: size };
+  drawParchmentFrame(key, 6);
+  ctx.save(); ctx.translate(key.x, key.y); ctx.fillStyle = mapPatterns().parchment; ctx.fillRect(0, 0, key.w, key.h); ctx.restore();
+  ctx.strokeStyle = PARCH.inkSoft; ctx.lineWidth = 1; ctx.strokeRect(key.x + 6.5, key.y + 6.5, key.w - 13, key.h - 13);
+  const px = key.x + 20, pw = key.w - 40;
+  let y = key.y + 40;
+  drawSerif(`Depth ${dungeon.depth}`, px, y, { size: 24, color: PARCH.title });
+  drawSerif(themeById(dungeon.theme).name, px, y + 20, { size: 14, color: PARCH.inkSoft, weight: 400 });
+  UI.button({ x: key.x + key.w - 96, y: key.y + 16, w: 76, h: 28 }, 'Close', { size: 13, onClick: closeOverlay });
+  y += 46;
   let explored = 0, open = 0;
   for (let i = 0; i < dungeon.grid.length * DUNGEON.size; i++) {
     const t = dungeon.grid[Math.floor(i / DUNGEON.size)][i % DUNGEON.size];
     if (structural(t) || t === MAP.PILLAR) { open++; if (dungeon.explored[i]) explored++; }
   }
-  drawText(`Explored ${Math.round(100 * explored / Math.max(1, open))}% of this floor`, px, y, { size: 14, color: '#fff', weight: 700 });
-  y += 24;
-  drawText('Keys in hand:', px, y, { size: 12, color: COLOR.muted, weight: 700 });
-  let kx = px + 90;
-  if (!dungeon.keys.size) drawText('none', kx, y, { size: 12, color: COLOR.faint });
+  drawText(`Explored ${Math.round(100 * explored / Math.max(1, open))}% of this floor`, px, y, { size: 13, color: PARCH.text, weight: 700 });
+  y += 22;
+  drawText('Keys in hand:', px, y, { size: 12, color: PARCH.inkSoft, weight: 700 });
+  let kx = px + 88;
+  if (!dungeon.keys.size) drawText('none', kx, y, { size: 12, color: PARCH.faint });
   for (const color of dungeon.keys) {
-    drawText(KEY_COLORS[color].name, kx, y, { size: 12, color: KEY_COLORS[color].color, weight: 700 });
-    ctx.font = font(12, 700); kx += ctx.measureText(KEY_COLORS[color].name).width + 12;
+    drawMapIcon('key', kx + 6, y - 4, 14, { color });
+    drawText(KEY_COLORS[color].name, kx + 16, y, { size: 12, color: PARCH.text, weight: 700 });
+    ctx.font = font(12, 700); kx += ctx.measureText(KEY_COLORS[color].name).width + 28;
   }
+  y += 18;
+  ctx.strokeStyle = PARCH.inkSoft; ctx.beginPath(); ctx.moveTo(px, y); ctx.lineTo(px + pw, y); ctx.stroke();
   y += 30;
+  drawSerif('Key', px + pw / 2, y, { size: 26, color: PARCH.title, align: 'center' });
+  y += 10;
 
-  // legend
-  drawText('LEGEND', px, y, { size: 11, color: COLOR.faint, weight: 800 }); y += 14;
-  const swatch = (kind, x, yy) => {
-    const cx = x + 7, cy = yy - 4;
-    if (kind === 'party') { ctx.fillStyle = MAP_COLORS.party; ctx.beginPath(); ctx.moveTo(cx + 6, cy); ctx.lineTo(cx - 5, cy - 5); ctx.lineTo(cx - 5, cy + 5); ctx.closePath(); ctx.fill(); return; }
-    if (kind === 'key') { ctx.fillStyle = KEY_COLORS.bronze.color; ctx.beginPath(); ctx.moveTo(cx, cy - 6); ctx.lineTo(cx + 6, cy); ctx.lineTo(cx, cy + 6); ctx.lineTo(cx - 6, cy); ctx.closePath(); ctx.fill(); return; }
-    if (kind === 'locked') { ctx.fillStyle = KEY_COLORS.bronze.color; ctx.fillRect(x, yy - 11, 14, 14); ctx.fillStyle = '#1a120a'; ctx.fillRect(x + 6, yy - 8, 2, 7); return; }
-    if (kind === 'gate') { ctx.fillStyle = MAP_COLORS.gate; ctx.fillRect(x, yy - 11, 14, 14); ctx.fillStyle = '#2a2434'; for (let i = 1; i < 4; i++) ctx.fillRect(x + i * 3.5, yy - 11, 1, 14); return; }
-    if (kind === 'lever') { ctx.fillStyle = MAP_COLORS.lever; ctx.fillRect(cx - 1.5, cy - 6, 3, 12); ctx.beginPath(); ctx.arc(cx, cy - 6, 3, 0, TAU); ctx.fill(); return; }
-    if (kind === 'pillar') { ctx.fillStyle = MAP_COLORS.floor; ctx.fillRect(x, yy - 11, 14, 14); ctx.fillStyle = MAP_COLORS.pillar; ctx.beginPath(); ctx.arc(cx, cy, 4.5, 0, TAU); ctx.fill(); return; }
-    if (['floor', 'room', 'door', 'secret', 'wall'].includes(kind)) { ctx.fillStyle = MAP_COLORS[kind]; ctx.fillRect(x, yy - 11, 14, 14); if (kind === 'wall') { ctx.strokeStyle = '#3a3150'; ctx.strokeRect(x + 0.5, yy - 10.5, 13, 13); } return; }
-    ctx.fillStyle = MAP_COLORS[kind]; ctx.beginPath(); ctx.arc(cx, cy, kind === 'trap' ? 3 : kind === 'boss' ? 7 : 5, 0, TAU); ctx.fill();
+  // A small sample of the map for each kind of ground, and the symbols for everything else.
+  const ground = (kind, x, yy) => {
+    const c = { x, y: yy - 12, w: 16, h: 16 }, { parchment, stone } = mapPatterns();
+    ctx.save(); ctx.translate(c.x, c.y);
+    if (kind === 'wall') { ctx.fillStyle = parchment; ctx.fillRect(0, 0, 16, 16); ctx.fillStyle = PARCH.wall; ctx.fillRect(6, 0, 4, 16); }
+    else { ctx.fillStyle = PARCH.wall; ctx.fillRect(0, 0, 16, 16); ctx.fillStyle = PARCH.edge; ctx.fillRect(2, 2, 12, 12); ctx.fillStyle = stone; ctx.fillRect(3.5, 3.5, 10.5, 10.5);
+      if (kind === 'room') { ctx.strokeStyle = 'rgba(110,80,40,.35)'; ctx.lineWidth = 1; ctx.strokeRect(5.5, 5.5, 6, 6); } }
+    ctx.restore();
+  };
+  const doorSwatch = (tile, x, yy) => {                                   // a bit of corridor with the door across it
+    ctx.save(); ctx.translate(x, yy - 12);
+    ctx.fillStyle = mapPatterns().stone; ctx.fillRect(0, 2, 16, 12); ctx.fillStyle = PARCH.wall; ctx.fillRect(0, 0, 16, 2); ctx.fillRect(0, 14, 16, 2);
+    drawDoorwayAt(tile, { color: 'bronze' }, 8, 8, 13, false, 'x');
+    ctx.restore();
   };
   const legend = [
-    ['party', 'Your party'], ['floor', 'Corridor'], ['room', 'Room'], ['wall', 'Wall / unexplored'],
-    ['door', 'Wooden door'], ['locked', 'Locked door (key colour)'], ['key', 'Key (opens its colour)'], ['gate', 'Iron gate'],
-    ['lever', 'Lever (raises a gate)'], ['pillar', 'Pillar'], ['secret', 'Cracked wall (push it)'], ['stairs', 'Stairs down'],
+    ['party', 'Your party'], ['ground:floor', 'Corridor'], ['ground:room', 'Room'], ['ground:wall', 'Wall'],
+    ['door', 'Wooden door'], ['locked', 'Locked door'], ['key', 'Key'], ['gate', 'Iron gate'],
+    ['lever', 'Lever (raises a gate)'], ['pillar', 'Pillar'], ['secret', 'Cracked wall'], ['stairs', 'Stairs down'],
     ['boss', 'Floor boss'], ['enemies', 'Monsters'], ['chest', 'Treasure chest'], ['fountain', 'Healing fountain'],
     ['shrine', 'Shrine'], ['merchant', 'Merchant'], ['trap', 'Spotted trap'], ['exit', 'Ladder home'],
   ];
   legend.forEach(([kind, name], i) => {
-    const lx = px + (i % 2) * (pw / 2), ly = y + Math.floor(i / 2) * 24 + 8;
-    swatch(kind, lx, ly);
-    drawText(name, lx + 22, ly, { size: 12, color: COLOR.text, weight: 500 });
+    const lx = px + (i % 2) * (pw / 2), ly = y + Math.floor(i / 2) * 25 + 16;
+    if (kind.startsWith('ground:')) ground(kind.slice(7), lx, ly);
+    else if (kind === 'door') doorSwatch(MAP.DOOR, lx, ly);
+    else if (kind === 'locked') doorSwatch(MAP.LOCKED, lx, ly);
+    else if (kind === 'gate') doorSwatch(MAP.GATE, lx, ly);
+    else if (kind === 'secret') { ctx.fillStyle = 'rgba(122,63,176,.85)'; ctx.fillRect(lx + 3, ly - 9, 10, 10); ctx.strokeStyle = PARCH.ink; ctx.lineWidth = 1; ctx.strokeRect(lx + 3, ly - 9, 10, 10); }
+    else drawMapIcon(kind, lx + 8, ly - 4, 15, { angle: 0, color: 'bronze' });
+    drawText(name, lx + 24, ly, { size: 12, color: PARCH.text, weight: 600 });
   });
-  y += Math.ceil(legend.length / 2) * 24 + 22;
-  drawText('Only places you have seen are shown. Press M or Esc to close.', px, y, { size: 11, color: COLOR.faint, weight: 500 });
+  y += Math.ceil(legend.length / 2) * 25 + 34;
+  drawText('Only places you have seen are shown.', px, y, { size: 11, color: PARCH.faint, weight: 500 });
+  drawText('Press M or Esc to close.', px, y + 15, { size: 11, color: PARCH.faint, weight: 500 });
 }

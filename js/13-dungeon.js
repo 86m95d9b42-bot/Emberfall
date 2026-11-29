@@ -7,7 +7,7 @@
    ========================================================================= */
 
 const DUNGEON = {
-  size: 33, minRooms: 6, maxRooms: 9, wakeDistance: 6, revealRadius: 4,
+  size: 33, minRooms: 6, maxRooms: 11, wakeDistance: 6, revealRadius: 4,
   roomEnemyChance: 0.5, chestChance: 0.4,
   twist: 0.88,               // growing-tree bias toward the newest cell: higher = longer corridors
   straight: 0.6,             // chance a corridor carries straight on when it can: higher = fewer bends
@@ -695,13 +695,16 @@ function tidyFloor() {
   dungeon.overlay = null;
 }
 
+/** A thing on the floor without the picture the explore view keeps on it (a canvas, which does not save). */
+const withoutSprite = ({ sprite, ...rest }) => rest;
+
 /** A floor as plain data for the save. */
 function packFloor(f) {
   return {
     depth: f.depth, theme: f.theme, grid: f.grid.map(row => row.join('')), rooms: f.rooms, start: f.start,
-    entities: f.entities, explored: Array.from(f.explored).join(''), keys: [...f.keys], spotted: [...f.spotted],
+    entities: f.entities.map(withoutSprite), explored: Array.from(f.explored).join(''), keys: [...f.keys], spotted: [...f.spotted],
     doors: [...f.doors.values()].map(({ x, y, kind, color, gate, vault, axis, open }) => ({ x, y, kind, color, gate, vault, axis, open })),
-    pillars: f.pillars, lockOrder: f.lockOrder, blocked: [...(f.blocked || [])],
+    pillars: f.pillars.map(withoutSprite), lockOrder: f.lockOrder, blocked: [...(f.blocked || [])],
   };
 }
 
@@ -715,10 +718,10 @@ function unpackFloor(depth, s) {
   if (grid.some(row => row.length !== n || row.some(v => !(v >= 0 && v <= MAP.PILLAR)))) return null;
   return {
     depth, theme: s.theme, grid, rooms: Array.isArray(s.rooms) ? s.rooms : [], start: { x: s.start.x, y: s.start.y },
-    entities: s.entities.filter(e => e && typeof e === 'object' && typeof e.kind === 'string' && inMap(e.x, e.y)),
+    entities: s.entities.filter(e => e && typeof e === 'object' && typeof e.kind === 'string' && inMap(e.x, e.y)).map(withoutSprite),   // older saves kept it
     explored: Uint8Array.from(s.explored, c => (c === '1' ? 1 : 0)), keys: new Set(s.keys || []), spotted: new Set(s.spotted || []),
     overlay: null, doors: new Map(s.doors.filter(d => d && inMap(d.x, d.y)).map(d => [cellKey(d), { ...d, opening: null }])),
-    pillars: Array.isArray(s.pillars) ? s.pillars : [], lockOrder: Array.isArray(s.lockOrder) ? s.lockOrder : [],
+    pillars: Array.isArray(s.pillars) ? s.pillars.filter(p => p && typeof p === 'object').map(withoutSprite) : [], lockOrder: Array.isArray(s.lockOrder) ? s.lockOrder : [],
     blocked: new Set(s.blocked || []), attempts: 0,
   };
 }
