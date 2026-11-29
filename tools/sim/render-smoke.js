@@ -26,6 +26,7 @@ check('town', `party = createParty(); refillOffers(); refreshRecruits(); goToTow
 for (const id of ['temple', 'guild', 'inn', 'training', 'emporium', 'forge', 'armory', 'gate']) check(`town: ${id}`, `openFacility('${id}'); ${frame}; town.open = null;`);
 check('hero sheet', `openSheet(); ${frame}; closeSheet();`);
 for (let d = 1; d <= 10; d++) check(`dungeon depth ${d}`, `CONFIG.headless = true; enterFloor(${d}); CONFIG.headless = false; ${frame}; openMap(); ${frame}; closeOverlay();`);
+for (let d = 1; d <= 10; d++) check(`battle on depth ${d}'s tiles`, `CONFIG.headless = true; enterFloor(${d}); startBattle({ label: 'smoke', enemies: ['goblin'], boss: null, terrain: 'room', theme: dungeon.theme, depth: ${d}, context: 'dungeon' }); CONFIG.headless = false; ${frame}`);
 for (const half of [0, 1]) {
   check(`every monster in battle (${half + 1}/2)`, `CONFIG.headless = true; const all = Object.keys(UNIT_TYPES).filter(t => UNIT_TYPES[t].team === 'enemy' && !UNIT_TYPES[t].boss); startBattle({ label: 'smoke', enemies: all.slice(${half} * 7, ${half} * 7 + 7), boss: null, terrain: 'arena', context: 'test' }); CONFIG.headless = false; ${frame}`);
 }

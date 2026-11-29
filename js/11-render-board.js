@@ -655,6 +655,7 @@ function buildTerrainCache() {
     else drawFloorTile(g, cell, cx, cy, tile === TILE.WALL);
     if (tile === TILE.WATER) drawWaterTile(g, cell, cx, cy);
     if (tile === TILE.LAVA) drawLavaTile(g, cell, cx, cy);
+    if (tile === TILE.FLOOR) drawFloorDecor(g, cell, cx, cy);
   }
   return layer;
 }
@@ -673,15 +674,303 @@ function drawPitTile(g, cx, cy) {
 /** Battle colours for the current dungeon theme (menu battles use the cellars). */
 const battleTheme = () => themeById(battle && battle.encounter.theme).battle;
 
+/* ---- battle tiles in the look of the dungeon floor ----
+   A fight met in the dungeon is drawn with that floor's own floor and wall textures (the ones the
+   explore view uses), toned to battle brightness and tinted by the floor's light. Other battles use
+   the theme's plain colours. */
+
+const BATTLE_LOOKS = {};
+
+const textureAverage = tex => {
+  const sum = [0, 0, 0];
+  for (let i = 0; i < tex.length; i += 3) { sum[0] += tex[i]; sum[1] += tex[i + 1]; sum[2] += tex[i + 2]; }
+  return sum.map(v => v / (tex.length / 3));
+};
+
+/** How much to brighten or darken a texture so its average sits near `target`, keeping some of its own lightness. */
+const toneFor = (rgb, target, lo, hi) => clamp(Math.pow(target / Math.max(1, rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11), 0.6), lo, hi);
+
+/** A 64 × 64 texture as a canvas, each channel multiplied by `mult`. */
+function textureCanvas(tex, mult) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const g = canvas.getContext('2d'), img = g.createImageData(64, 64);
+  for (let p = 0, i = 0; p < 64 * 64; p++, i += 3) {
+    img.data[p * 4] = tex[i] * mult[0]; img.data[p * 4 + 1] = tex[i + 1] * mult[1]; img.data[p * 4 + 2] = tex[i + 2] * mult[2];
+    img.data[p * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return canvas;
+}
+
+function texturePattern(canvas, sx, sy) {
+  const pattern = canvas.getContext('2d').createPattern(canvas, 'repeat');
+  if (pattern && pattern.setTransform && typeof DOMMatrix === 'function') pattern.setTransform(new DOMMatrix().scale(sx, sy));
+  return pattern;
+}
+
+/** The floor's battle look, or null for battles away from the dungeon. */
+function battleLook() {
+  if (!battle) return null;
+  if (battle.look !== undefined) return battle.look;
+  const { theme: themeId, depth } = battle.encounter;
+  if (!themeId || !depth || battle.context !== 'dungeon') return (battle.look = null);
+  const theme = themeById(themeId), styleId = wallStyleFor(depth), key = `${theme.id}:${styleId}`;
+  if (BATTLE_LOOKS[key]) return (battle.look = BATTLE_LOOKS[key]);
+
+  const textures = texturesFor(theme, depth), style = WALL_STYLES[styleId];
+  // A floor of lava would read as one big hazard, so molten floors fight on the cracked basalt around it.
+  const floorTex = style.floor === 'lava' ? themedFloorTexture('ember', style.floorColor) : textures.floor;
+  const wallTex = textures[MAP.WALL];
+  const floorAvg = textureAverage(floorTex), wallAvg = textureAverage(wallTex);
+  const floorK = toneFor(floorAvg, 78, 0.45, 1.15), wallK = toneFor(wallAvg, 60, 0.42, 1.1);
+  const floorMult = theme.light.map(l => l * floorK), wallMult = theme.light.map(l => l * wallK);
+  const floorCanvas = textureCanvas(floorTex, floorMult), wallCanvas = textureCanvas(wallTex, wallMult);
+  return (battle.look = BATTLE_LOOKS[key] = {
+    floor: texturePattern(floorCanvas, 1, BOARD.squash),             // laid flat, like the hex tops
+    floorRgb: floorAvg.map((v, k) => v * floorMult[k]),
+    wall: texturePattern(wallCanvas, 0.5, 0.5),                       // battle walls are short, so smaller blocks
+    wallRgb: wallAvg.map((v, k) => v * wallMult[k]),
+    wallTop: texturePattern(wallCanvas, 0.75, 0.75 * BOARD.squash),
+    moss: theme.moss > 0.05,
+    textures, wallMult, styleId, decor: {},
+  });
+}
+
+/* ---- wall decorations on battle walls ----
+   Some walls carry one of the dungeon's wall decorations (a torch, a banner, a carved face...) on the
+   face toward the viewer, chosen with the same weights the floor's wall style uses in the explore view.
+   Those walls stand a little taller, so the decoration has room. */
+
+const BATTLE_DECOR = ['torch', 'banner', 'shield', 'mask', 'candles', 'skull', 'chains', 'rune', 'grate'];
+const DECOR_WALL_HEIGHT = 42;
+const DECOR_CROP = [10, 2, 44, 52];                 // the middle of the 64 × 64 painting, where the decoration is
+
+/** The decoration on this battle wall, or null. Worked out once per battle, the same every frame. */
+function battleDecor(cell) {
+  const look = battleLook();
+  if (!look) return null;
+  if (!battle.decor) {
+    battle.decor = new Map();
+    const { depth, group } = battle.encounter, salt = depth * 97 + (group ? group.x * 7 + group.y * 131 : 0);
+    const tilt = STYLE_DECOR[look.styleId] || {};
+    const weights = BATTLE_DECOR.map(id => WALL_DECOR[id].room * (tilt[id] ?? 1)), total = weights.reduce((a, b) => a + b, 0);
+    for (const c of Hex.all) {
+      if (tileAt(c) !== TILE.WALL) continue;
+      const front = Hex.neighbor(c, 5);                                   // the hex below: is the front face in view?
+      if (Hex.inBounds(front) && tileAt(front) === TILE.WALL) continue;
+      if (hash(c.c, c.r, salt) > 0.5) continue;
+      let roll = hash(c.c, c.r, salt + 1) * total, pick = 0;
+      while (pick < weights.length - 1 && roll >= weights[pick]) roll -= weights[pick++];
+      battle.decor.set(Hex.key(c), { id: BATTLE_DECOR[pick], v: Math.floor(hash(c.c, c.r, salt + 2) * 6), phase: Math.floor(hash(c.c, c.r, salt + 3) * 3) });
+    }
+  }
+  return battle.decor.get(Hex.key(cell)) || null;
+}
+
+/** A decorated wall face as a canvas toned like the battle walls, and what of it shines at full strength. */
+function battleDecorArt(look, decor, frame) {
+  const key = `${decor.id}:${decor.v}:${frame}`;
+  if (look.decor[key]) return look.decor[key];
+  const { tex, glow } = decoratedTexture(look.textures, MAP.WALL, decor, frame);
+  let shine = null;
+  if (glow) {
+    shine = document.createElement('canvas');
+    shine.width = shine.height = 64;
+    const g = shine.getContext('2d'), img = g.createImageData(64, 64);
+    for (let p = 0; p < 64 * 64; p++) {
+      img.data[p * 4] = tex[p * 3]; img.data[p * 4 + 1] = tex[p * 3 + 1]; img.data[p * 4 + 2] = tex[p * 3 + 2]; img.data[p * 4 + 3] = glow[p];
+    }
+    g.putImageData(img, 0, 0);
+  }
+  return (look.decor[key] = { face: textureCanvas(tex, look.wallMult), shine });
+}
+
+const decorFrame = (decor, now) => (Math.floor(now / 110) + decor.phase) % (WALL_DECOR[decor.id].frames || 1);
+
+/** Torches and candles throw a flickering warm light on the floor in front of their walls. */
+function drawDecorLight(now) {
+  if (!battleLook()) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const cell of Hex.all) {
+    const decor = tileAt(cell) === TILE.WALL && battleDecor(cell);
+    if (!decor || (decor.id !== 'torch' && decor.id !== 'candles')) continue;
+    const { x, y } = Hex.center(cell), fy = y + Hex.S * Hex.K;
+    const flicker = 0.85 + 0.15 * Math.sin(now / 90 + cell.c * 3.1) * Math.sin(now / 37 + cell.r);
+    const radius = (decor.id === 'torch' ? 95 : 60) * (0.96 + 0.04 * flicker), strength = (decor.id === 'torch' ? 0.34 : 0.2) * flicker;
+    const glow = ctx.createRadialGradient(x, fy, 4, x, fy, radius);
+    glow.addColorStop(0, `rgba(255,150,60,${strength})`); glow.addColorStop(1, 'rgba(255,110,30,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.ellipse(x, fy, radius, radius * Hex.K, 0, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** The neighbour each hex edge (corner i to corner i + 1) looks onto, as a Hex direction. */
+const EDGE_DIR = [0, 5, 4, 3, 2, 1];
+const isWaterAt = cell => Hex.inBounds(cell) && tileAt(cell) === TILE.WATER;
+
+/**
+ * Shallow water: deep in the middle of a pool and pale where it laps the stone. Edges against
+ * other water stay open, so neighbouring water hexes read as one pool, with a shore line and
+ * foam only where the water meets dry ground.
+ */
 function drawWaterTile(g, cell, cx, cy) {
-  Hex.tracePath(g, cx, cy, 0.9);
-  const grad = g.createLinearGradient(cx, cy - Hex.S * Hex.K, cx, cy + Hex.S * Hex.K);
-  grad.addColorStop(0, 'rgba(90,160,210,.75)'); grad.addColorStop(1, 'rgba(40,90,140,.75)');
+  const v = Hex.corners(cx, cy), ry = Hex.S * Hex.K;
+  const shore = EDGE_DIR.map(dir => !isWaterAt(Hex.neighbor(cell, dir)));
+  const open = shore.filter(s => !s).length;
+
+  Hex.tracePath(g, cx, cy, 0.99);
+  const deep = 0.55 + open * 0.06;                                      // pools look deeper in the middle
+  const grad = g.createRadialGradient(cx, cy, 2, cx, cy, Hex.S * 1.05);
+  grad.addColorStop(0, `rgba(18,58,88,${deep + 0.3})`); grad.addColorStop(1, `rgba(56,120,150,${0.82})`);
   g.fillStyle = grad; g.fill();
-  g.strokeStyle = 'rgba(200,235,255,.45)'; g.lineWidth = 1.2;
-  for (let i = 0; i < 2; i++) {
-    const ox = (hash(cell.c, cell.r, 20 + i) - 0.5) * Hex.S, oy = (hash(cell.c, cell.r, 22 + i) - 0.5) * Hex.S * Hex.K * 0.8;
-    g.beginPath(); g.ellipse(cx + ox, cy + oy, 7, 2.5, 0, 0, TAU); g.stroke();
+
+  g.save();
+  Hex.tracePath(g, cx, cy, 0.99); g.clip();
+  g.strokeStyle = 'rgba(150,210,235,.22)'; g.lineWidth = 1;            // light rippling across the bottom
+  for (let i = 0; i < 3; i++) {
+    const y = cy - ry * 0.55 + i * ry * 0.55 + (hash(cell.c, cell.r, 40 + i) - 0.5) * 6;
+    g.beginPath();
+    for (let x = cx - Hex.S; x <= cx + Hex.S; x += 4) g.lineTo(x, y + Math.sin(x / 7 + cell.c * 2 + i) * 2);
+    g.stroke();
+  }
+  for (let i = 0; i < 6; i++) {
+    if (!shore[i]) continue;
+    const [a, b] = [v[i], v[(i + 1) % 6]];
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, nx = cx - mx, ny = cy - my;
+    const band = g.createLinearGradient(mx, my, mx + nx * 0.35, my + ny * 0.35);   // shallows by the bank
+    band.addColorStop(0, 'rgba(120,190,205,.55)'); band.addColorStop(1, 'rgba(120,190,205,0)');
+    g.fillStyle = band;
+    g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.lineTo(cx, cy); g.closePath(); g.fill();
+  }
+  g.restore();
+
+  for (let i = 0; i < 6; i++) {
+    if (!shore[i]) continue;
+    const [a, b] = [v[i], v[(i + 1) % 6]];
+    g.strokeStyle = 'rgba(8,20,26,.75)'; g.lineWidth = 2.2;               // the wet bank
+    g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
+    g.strokeStyle = 'rgba(225,245,255,.7)'; g.lineWidth = 1.3;            // a broken line of foam just inside it
+    g.setLineDash([5 + hash(cell.c, cell.r, 50 + i) * 6, 3]);
+    g.beginPath(); g.moveTo(lerp(a[0], cx, 0.1), lerp(a[1], cy, 0.1)); g.lineTo(lerp(b[0], cx, 0.1), lerp(b[1], cy, 0.1)); g.stroke();
+    g.setLineDash([]);
+  }
+  Hex.tracePath(g, cx, cy); g.strokeStyle = 'rgba(190,230,255,.12)'; g.lineWidth = 1; g.stroke();   // keep the grid readable
+}
+
+/** Glints drifting over the water, drawn every frame. */
+function drawWaterShimmer(now) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const cell of Hex.all) {
+    if (tileAt(cell) !== TILE.WATER) continue;
+    const { x: cx, y: cy } = Hex.center(cell);
+    for (let i = 0; i < 3; i++) {
+      const s = hash(cell.c, cell.r, 60 + i), t = (now / (2600 + s * 1800) + s) % 1;
+      const x = cx + (s - 0.5) * Hex.S * 0.9 + Math.sin(t * TAU) * 6, y = cy + (hash(cell.c, cell.r, 63 + i) - 0.5) * Hex.S * Hex.K * 0.9;
+      const a = 0.28 * Math.sin(t * Math.PI);
+      ctx.strokeStyle = `rgba(200,240,255,${a})`; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(x - 6 - t * 4, y); ctx.quadraticCurveTo(x, y - 2, x + 6 + t * 4, y); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+/* ---- floor decorations: bones and cobwebs along the edges of the board and at the feet of walls ---- */
+
+/** How often bones and webs turn up on each theme's battle floors. */
+const FLOOR_DECOR = {
+  cellars: { bones: 0.18, web: 0.26 },
+  caves:   { bones: 0.3, web: 0.22 },
+  crypt:   { bones: 0.4, web: 0.3 },
+  flooded: { bones: 0.18, web: 0.1 },
+  forge:   { bones: 0.28, web: 0.06 },
+};
+
+/** For a floor hex on an edge, the edges of it that face the board's rim, a wall or a pit. */
+function edgeSides(cell) {
+  const sides = [];
+  for (let i = 0; i < 6; i++) {
+    const n = Hex.neighbor(cell, EDGE_DIR[i]);
+    if (!Hex.inBounds(n) || tileAt(n) === TILE.WALL || tileAt(n) === TILE.PIT) sides.push(i);
+  }
+  return sides;
+}
+
+function drawFloorDecor(g, cell, cx, cy) {
+  const sides = edgeSides(cell);
+  if (!sides.length) return;
+  const rates = FLOOR_DECOR[battle.encounter.theme] || FLOOR_DECOR.cellars;
+  const v = Hex.corners(cx, cy);
+  g.save();
+  Hex.tracePath(g, cx, cy, 0.97); g.clip();
+  if (hash(cell.c, cell.r, 70) < rates.web) {                          // a web strung into a corner on the rim side
+    const side = sides[Math.floor(hash(cell.c, cell.r, 71) * sides.length)];
+    drawCornerWeb(g, v[hash(cell.c, cell.r, 72) < 0.5 ? side : (side + 1) % 6], cx, cy, hash(cell.c, cell.r, 73));
+  }
+  if (hash(cell.c, cell.r, 74) < rates.bones) {                        // bones lying up against that side
+    const side = sides[Math.floor(hash(cell.c, cell.r, 75) * sides.length)], [a, b] = [v[side], v[(side + 1) % 6]];
+    const t = 0.3 + hash(cell.c, cell.r, 76) * 0.4;
+    const bx = lerp(lerp(a[0], b[0], t), cx, 0.3), by = lerp(lerp(a[1], b[1], t), cy, 0.3);
+    drawBonePile(g, bx, by, hash(cell.c, cell.r, 77), battle.encounter.theme === 'forge');
+  }
+  g.restore();
+}
+
+/** A cobweb fanning out from a hex corner toward the middle of the hex. */
+function drawCornerWeb(g, corner, cx, cy, s) {
+  const [ox, oy] = corner, toward = Math.atan2((cy - oy) / Hex.K, cx - ox), reach = Hex.S * (0.7 + s * 0.3);
+  const angles = [-0.75, -0.38, 0, 0.38, 0.75].map(a => toward + a + (s - 0.5) * 0.2);
+  const at = (a, r) => [ox + Math.cos(a) * r, oy + Math.sin(a) * r * Hex.K];
+  g.strokeStyle = 'rgba(225,225,235,.5)'; g.lineWidth = 0.9;
+  for (const a of angles) { g.beginPath(); g.moveTo(ox, oy); g.lineTo(...at(a, reach)); g.stroke(); }
+  g.strokeStyle = 'rgba(225,225,235,.38)';
+  for (let k = 1; k <= 4; k++) {                                         // sagging threads between the strands
+    const r = reach * k / 4.4;
+    g.beginPath(); g.moveTo(...at(angles[0], r));
+    for (let j = 1; j < angles.length; j++) {
+      const mid = at((angles[j - 1] + angles[j]) / 2, r * 0.86);
+      g.quadraticCurveTo(...mid, ...at(angles[j], r));
+    }
+    g.stroke();
+  }
+  g.fillStyle = 'rgba(200,200,215,.08)';                                 // the dusty haze of an old web
+  g.beginPath(); g.moveTo(ox, oy); for (const a of angles) g.lineTo(...at(a, reach * 0.9)); g.closePath(); g.fill();
+}
+
+/** One bone: a shaft with knobbed ends. */
+function drawBone(g, x, y, angle, len, color) {
+  const dx = Math.cos(angle) * len / 2, dy = Math.sin(angle) * len / 2 * Hex.K;
+  g.strokeStyle = color; g.lineCap = 'round'; g.lineWidth = 2.6;
+  g.beginPath(); g.moveTo(x - dx, y - dy); g.lineTo(x + dx, y + dy); g.stroke();
+  g.fillStyle = color;
+  for (const k of [-1, 1]) {
+    const ex = x + dx * k, ey = y + dy * k, px = -Math.sin(angle) * 1.6, py = Math.cos(angle) * 1.6 * Hex.K;
+    g.beginPath(); g.arc(ex + px, ey + py, 1.9, 0, TAU); g.arc(ex - px, ey - py, 1.9, 0, TAU); g.fill();
+  }
+  g.lineCap = 'butt';
+}
+
+/** A few scattered bones, sometimes with a skull; charred in the forge. */
+function drawBonePile(g, x, y, s, charred) {
+  const bone = charred ? '#7a6c60' : '#d8ceb0', shadow = 'rgba(0,0,0,.35)';
+  const count = 2 + Math.floor(s * 2);
+  for (let i = 0; i < count; i++) {
+    const a = hash(i, Math.floor(s * 1000), 78) * Math.PI, ox = (hash(i, Math.floor(s * 1000), 79) - 0.5) * 16, oy = (hash(i, Math.floor(s * 1000), 80) - 0.5) * 7;
+    const len = 9 + hash(i, Math.floor(s * 1000), 81) * 6;
+    drawBone(g, x + ox + 1, y + oy + 1.5, a, len, shadow);
+    drawBone(g, x + ox, y + oy, a, len, bone);
+  }
+  if (s > 0.45) {                                                        // a skull
+    const sx = x + (s - 0.7) * 14, sy = y - 2;
+    g.fillStyle = shadow; g.beginPath(); g.ellipse(sx + 1, sy + 3, 6, 3, 0, 0, TAU); g.fill();
+    g.fillStyle = bone; g.beginPath(); g.arc(sx, sy - 1, 5, 0, TAU); g.fill();
+    g.fillRect(sx - 3, sy + 1, 6, 3.5);
+    g.fillStyle = '#1a1412';
+    g.beginPath(); g.arc(sx - 2, sy - 0.5, 1.4, 0, TAU); g.arc(sx + 2, sy - 0.5, 1.4, 0, TAU); g.fill();
+    g.fillRect(sx - 0.5, sy + 1.5, 1, 1.5);
   }
 }
 
@@ -698,7 +987,7 @@ function drawLavaTile(g, cell, cx, cy) {
 }
 
 function drawFloorTile(g, cell, cx, cy, underWall) {
-  const n = hash(cell.c, cell.r), tint = battleTheme().floor;
+  const n = hash(cell.c, cell.r), look = battleLook(), tint = look ? look.floorRgb : battleTheme().floor;
   const base = underWall ? tint.map(v => v * 0.62) : tint.map(v => v + n * 16);
   const v = Hex.corners(cx, cy);
 
@@ -715,7 +1004,14 @@ function drawFloorTile(g, cell, cx, cy, underWall) {
 
   Hex.tracePath(g, cx, cy);
   const grad = g.createLinearGradient(cx, cy - Hex.S * Hex.K, cx, cy + Hex.S * Hex.K);
-  grad.addColorStop(0, shade(base, 1.18)); grad.addColorStop(1, shade(base, 0.9));
+  if (look) {                                    // the floor's own texture, lit from above, a little different per tile
+    g.fillStyle = look.floor; g.fill();
+    const lift = (n - 0.5) * 0.16;
+    grad.addColorStop(0, `rgba(255,255,255,${0.1 + Math.max(0, lift)})`);
+    grad.addColorStop(1, `rgba(0,0,0,${0.12 + Math.max(0, -lift) + (underWall ? 0.4 : 0)})`);
+  } else {
+    grad.addColorStop(0, shade(base, 1.18)); grad.addColorStop(1, shade(base, 0.9));
+  }
   g.fillStyle = grad; g.fill();
   g.strokeStyle = 'rgba(0,0,0,.42)'; g.lineWidth = 1.3; g.stroke();
   if (underWall) return;
@@ -723,7 +1019,7 @@ function drawFloorTile(g, cell, cx, cy, underWall) {
   g.strokeStyle = 'rgba(255,255,255,.1)'; g.lineWidth = 1.4;           // top-edge highlight
   g.beginPath(); g.moveTo(...v[2]); g.lineTo(...v[3]); g.lineTo(...v[4]); g.lineTo(...v[5]); g.stroke();
 
-  if (hash(cell.c, cell.r, 1) > 0.7) {                                  // crack
+  if (hash(cell.c, cell.r, 1) > (look ? 0.88 : 0.7)) {                  // crack (textured floors have their own wear)
     g.strokeStyle = 'rgba(0,0,0,.32)'; g.lineWidth = 1; g.beginPath();
     let px = cx + (hash(cell.c, cell.r, 2) - 0.5) * Hex.S, py = cy + (hash(cell.c, cell.r, 3) - 0.5) * Hex.S * Hex.K;
     g.moveTo(px, py);
@@ -734,7 +1030,7 @@ function drawFloorTile(g, cell, cx, cy, underWall) {
     }
     g.stroke();
   }
-  if (hash(cell.c, cell.r, 3) > 0.86) {                                 // moss
+  if (hash(cell.c, cell.r, 3) > 0.86 && (!look || look.moss)) {         // moss (not on marble, tile or metal)
     const size = 8 + hash(cell.c, cell.r, 7) * 8;
     g.fillStyle = 'rgba(70,115,60,.24)'; g.beginPath();
     g.ellipse(cx + (hash(cell.c, cell.r, 5) - 0.5) * Hex.S, cy + (hash(cell.c, cell.r, 6) - 0.5) * Hex.S * Hex.K, size, size * Hex.K, 0, 0, TAU);
@@ -742,20 +1038,31 @@ function drawFloorTile(g, cell, cx, cy, underWall) {
   }
 }
 
-function drawWall(cell) {
+function drawWall(cell, now) {
   const { x: cx, y: cy } = Hex.center(cell);
-  const height = 20 + hash(cell.c, cell.r, 8) * 10;
+  const decor = battleDecor(cell);
+  const height = decor ? DECOR_WALL_HEIGHT : 20 + hash(cell.c, cell.r, 8) * 10;
   const v = Hex.corners(cx, cy);
-  const wallBase = battleTheme().wall;
-  const faceColors = [0.97, 0.68, 0.84].map(k => shade(wallBase, k));
+  const look = battleLook(), faceShade = [0.97, decor ? 0.82 : 0.68, 0.84];
+  const faceColors = faceShade.map(k => shade(battleTheme().wall, k));
 
   for (let i = 0; i < 3; i++) {
     ctx.beginPath();
     ctx.moveTo(...v[i]); ctx.lineTo(...v[i + 1]);
     ctx.lineTo(v[i + 1][0], v[i + 1][1] - height); ctx.lineTo(v[i][0], v[i][1] - height);
     ctx.closePath();
-    ctx.fillStyle = faceColors[i]; ctx.fill();
+    const art = decor && i === 1 && battleDecorArt(look, decor, decorFrame(decor, now));
+    if (art) {                                                            // the front face, with its decoration
+      const left = v[2][0], top = v[2][1] - height, w = v[1][0] - v[2][0];
+      ctx.drawImage(art.face, ...DECOR_CROP, left, top, w, height);
+      ctx.fillStyle = `rgba(0,0,0,${1 - faceShade[i]})`; ctx.fill();
+      if (art.shine) ctx.drawImage(art.shine, ...DECOR_CROP, left, top, w, height);      // flames and runes shine through the shade
+    } else if (look) {                                                    // the floor's wall texture, shaded per face
+      ctx.fillStyle = look.wall; ctx.fill();
+      ctx.fillStyle = `rgba(0,0,0,${1 - faceShade[i]})`; ctx.fill();
+    } else { ctx.fillStyle = faceColors[i]; ctx.fill(); }
     ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = 1.2; ctx.stroke();
+    if (look) continue;
     ctx.beginPath();                                                      // mortar line
     ctx.moveTo(v[i][0], v[i][1] - height / 2); ctx.lineTo(v[i + 1][0], v[i + 1][1] - height / 2);
     ctx.strokeStyle = 'rgba(0,0,0,.3)'; ctx.stroke();
@@ -763,8 +1070,13 @@ function drawWall(cell) {
 
   Hex.tracePath(ctx, cx, cy, 1, -height);
   const grad = ctx.createLinearGradient(cx, cy - height - Hex.S * Hex.K, cx, cy - height + Hex.S * Hex.K);
-  const [topLight, topDark] = battleTheme().wallTop;
-  grad.addColorStop(0, topLight); grad.addColorStop(1, topDark);
+  if (look) {                                                             // a capstone of the same stone, lit from above
+    ctx.fillStyle = look.wallTop; ctx.fill();
+    grad.addColorStop(0, 'rgba(255,255,255,.22)'); grad.addColorStop(1, 'rgba(0,0,0,.12)');
+  } else {
+    const [topLight, topDark] = battleTheme().wallTop;
+    grad.addColorStop(0, topLight); grad.addColorStop(1, topDark);
+  }
   ctx.fillStyle = grad; ctx.fill();
   ctx.strokeStyle = 'rgba(0,0,0,.4)'; ctx.lineWidth = 1.3; ctx.stroke();
 
@@ -957,6 +1269,8 @@ function drawBoard(now) {
 
   if (!battle.terrainCache) battle.terrainCache = buildTerrainCache();
   ctx.drawImage(battle.terrainCache, 0, 0, CONFIG.width, CONFIG.height);
+  drawWaterShimmer(now);
+  drawDecorLight(now);
 
   battle.fires.forEach(f => drawFire(f, now));
   battle.traps.forEach(drawTrap);
@@ -965,7 +1279,7 @@ function drawBoard(now) {
   // Walls and units are drawn back to front so nearer things overlap farther ones.
   const drawables = [];
   for (const cell of Hex.all) {
-    if (tileAt(cell) === TILE.WALL) drawables.push({ depth: Hex.center(cell).y, draw: () => drawWall(cell) });
+    if (tileAt(cell) === TILE.WALL) drawables.push({ depth: Hex.center(cell).y, draw: () => drawWall(cell, now) });
   }
   for (const unit of battle.units) {
     if (!unit.dead) drawables.push({ depth: unit.y + 0.01, draw: () => drawUnit(unit, now) });
