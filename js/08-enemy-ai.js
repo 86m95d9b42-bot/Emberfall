@@ -130,7 +130,9 @@ async function flee(unit) {
   if (dest && !Hex.same(dest, unit)) await moveAlong(unit, pathTo(reach, dest));
 }
 
-/** Shamans heal the most wounded ally in range, otherwise fight from a distance. */
+const simpleThreat = u => u.stats.attack.damage + (u.def.boss ? 10 : 0);
+
+/** Shamans heal the most wounded ally in range, or ward one near the heroes; otherwise they fight from a distance. */
 async function supportBehavior(unit) {
   if (unit.cooldown <= 0) {
     const patient = livingUnits('enemy')
@@ -144,6 +146,23 @@ async function supportBehavior(unit) {
       unit.swing = 0;
       await healUnit(patient, unit.stats.attack.damage + 4, '#7dff9a');
       unit.cooldown = 2;
+      return;
+    }
+    // Nobody badly hurt: ward an ally that's in the thick of the fight.
+    const heroes = livingUnits('hero');
+    const guard = livingUnits('enemy')
+      .filter(a => a !== unit && !hasStatus(a, 'ward') && Hex.distance(unit, a) <= 3 && heroes.some(h => Hex.distance(h, a) <= 2))
+      .sort((a, b) => simpleThreat(b) - simpleThreat(a))[0];
+    if (guard) {
+      faceToward(unit, guard.x);
+      unit.swing = 0.7;
+      logMessage(`${unit.name} wards ${guard.name}.`);
+      const b = bodyOf(guard);
+      Fx.burst(b.x, b.y, { count: 16, color: STATUS.ward.color, speed: 70, life: 0.6, size: 3, gravity: -40 });
+      await Fx.wait(150);
+      unit.swing = 0;
+      addStatus(guard, 'ward', 2, 4);
+      unit.cooldown = 3;
       return;
     }
   }
@@ -301,6 +320,7 @@ async function resolveBossPower(boss) {
   for (const hero of victims) {
     await dealDamage(hero, power.damage + bonus, { label: power.label, color: power.color });
     if (!hero.dead && power.poison) hero.poison = { ...power.poison };
+    if (!hero.dead && power.status) addStatus(hero, power.status.id, power.status.turns, power.status.amount);
   }
   if (power.ignite) cells.forEach(setFire);                // the Ember King's meteors leave the ground burning
   await Fx.wait(150);

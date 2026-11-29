@@ -92,7 +92,7 @@ const UNIT_TYPES = {
   shaman: {
     name: 'Goblin Shaman', team: 'enemy', size: 0.9, hp: 9, move: 3, armor: 0, initiative: 4, color: '#5aa86a', ai: 'support',
     attack: { name: 'Hex Bolt', damage: 3, minRange: 1, maxRange: 3, projectile: 'shadow' },
-    trait: 'Heals wounded allies from a distance. Kill it first.',
+    trait: 'Heals wounded allies from a distance, and wards those in the thick of it with a shield. Kill it first.',
   },
   spider: {
     name: 'Cave Spider', team: 'enemy', hp: 10, move: 4, armor: 0, initiative: 6, color: '#8a4aa8', ai: 'spider',
@@ -103,7 +103,7 @@ const UNIT_TYPES = {
   ghost: {
     name: 'Ghost', team: 'enemy', hp: 11, move: 4, armor: 1, initiative: 5, color: '#a8c8e8', ai: 'melee',
     attack: { name: 'Chill Touch', damage: 4, minRange: 1, maxRange: 1 },
-    phasing: true, trait: 'Drifts straight through walls and over pits.',
+    phasing: true, inflict: { id: 'slow', turns: 1 }, trait: 'Drifts straight through walls and over pits. Its chill touch Slows.',
   },
   bloat: {
     name: 'Plague Bloat', team: 'enemy', size: 1.05, hp: 12, move: 2, armor: 0, initiative: 2, color: '#8aa84a', ai: 'melee',
@@ -145,15 +145,15 @@ const UNIT_TYPES = {
     name: 'Ogre Warlord', team: 'enemy', hp: 30, move: 2, armor: 1, initiative: 1, color: '#8a5a3a', ai: 'melee',
     attack: { name: 'Club', damage: 6, minRange: 1, maxRange: 1 },
     boss: true, large: true, size: 1.55, bossHpScale: 1,
-    bossPower: { name: 'Ground Slam', label: 'SLAM', damage: 7, color: '#ff8a30', verb: 'raises its club', reinforce: 'goblin' },
-    trait: 'Marks a hero and their neighbours for a Ground Slam next turn. Calls goblins when hurt.',
+    bossPower: { name: 'Ground Slam', label: 'SLAM', damage: 7, color: '#ff8a30', verb: 'raises its club', reinforce: 'goblin', status: { id: 'stun', turns: 1 } },
+    trait: 'Marks a hero and their neighbours for a Ground Slam next turn; anyone caught is Stunned. Calls goblins when hurt.',
   },
   lich: {
     name: 'Lich', team: 'enemy', hp: 26, move: 2, armor: 1, initiative: 3, color: '#7a5ac8', ai: 'ranged',
     attack: { name: 'Soul Bolt', damage: 5, minRange: 2, maxRange: 5, projectile: 'shadow' },
     boss: true, large: true, size: 1.35, bossHpScale: 0.85,
-    bossPower: { name: 'Death Ring', label: 'DOOM', damage: 6, color: '#c08aff', verb: 'begins a death chant', reinforce: 'archer' },
-    trait: 'Shoots from afar and marks a Death Ring for next turn. Raises skeletons when hurt.',
+    bossPower: { name: 'Death Ring', label: 'DOOM', damage: 6, color: '#c08aff', verb: 'begins a death chant', reinforce: 'archer', status: { id: 'weak', turns: 2 } },
+    trait: 'Shoots from afar and marks a Death Ring for next turn; anyone caught is Weakened. Raises skeletons when hurt.',
   },
   spiderQueen: {
     name: 'Spider Queen', team: 'enemy', hp: 30, move: 3, armor: 1, initiative: 4, color: '#6a2a8a', ai: 'spider',

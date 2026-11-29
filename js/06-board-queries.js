@@ -44,7 +44,7 @@ function isFlanked(attacker, target) {
 const moveCost = (unit, cell) => (tileAt(cell) === TILE.WATER && !unit.def.phasing && !unit.def.aquatic ? 2 : 1);
 
 /** Every cell the unit can reach this turn: Map(key -> { cell, steps, prev }). */
-function reachableFrom(unit, budget = unit.stats.move) {
+function reachableFrom(unit, budget = moveBudget(unit)) {
   const startNode = { cell: { c: unit.c, r: unit.r }, steps: 0, prev: null };
   const nodes = new Map([[Hex.key(unit), startNode]]);
   const queue = [startNode];

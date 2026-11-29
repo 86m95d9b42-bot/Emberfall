@@ -51,7 +51,7 @@ function commandButtons() {
   const buttons = [
     {
       id: 'move', label: 'Move', hotkey: 'M',
-      sublabel: battle && battle.hasMoved ? 'Used' : control ? (battle.movesLeft < unit.stats.move ? `${battle.movesLeft} of ${unit.stats.move} hexes left` : `${unit.stats.move} hexes`) : '',
+      sublabel: battle && battle.hasMoved ? 'Used' : control ? (battle.movesLeft < moveBudget(unit) ? `${battle.movesLeft} of ${unit.stats.move} hexes left` : `${unit.stats.move} hexes`) : '',
       enabled: control && !battle.hasMoved,
     },
     {

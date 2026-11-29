@@ -56,12 +56,68 @@ function arenaTiles(encounter) {
   return tiles;
 }
 
+/* ---- ambushes: the party starts in the middle of the board with the monsters all around ---- */
+const AMBUSH_CENTER = { c: 6, r: 4 };
+const AMBUSH_RING = [3, 4, 2];                  // how far out the monsters stand, best first
+
+/** The party's cells when ambushed, in party order: the front-liner in the middle, the rest close round. */
+function ambushHeroCells() {
+  return [AMBUSH_CENTER, Hex.neighbor(AMBUSH_CENTER, 2), Hex.neighbor(AMBUSH_CENTER, 4), Hex.neighbor(AMBUSH_CENTER, 0)];
+}
+
+/** A room with cover scattered around the edge, and the middle kept clear for the party. */
+function ambushTiles(encounter) {
+  const center = AMBUSH_CENTER, near = cell => Hex.distance(cell, center) <= 1;
+  let tiles = null;
+  for (let attempt = 0; attempt < 500 && !tiles; attempt++) {
+    const t = Array.from({ length: Hex.rows }, () => Array(Hex.cols).fill(TILE.FLOOR));
+    const spots = Hex.all.filter(cell => Hex.distance(cell, center) >= 2 && Hex.distance(cell, center) <= 5);
+    for (let i = randInt(4, 7); i > 0 && spots.length; i--) {
+      const cell = takeRandom(spots), kind = Math.random() < 0.68 ? TILE.WALL : TILE.PIT;
+      t[cell.r][cell.c] = kind;
+      if (Math.random() < 0.45) {
+        const next = Hex.neighbors(cell).filter(n => !near(n) && Hex.distance(n, center) >= 2);
+        if (next.length) { const n = pick(next); t[n.r][n.c] = kind; }
+      }
+    }
+    if (floorIsConnected(t, center)) tiles = t;
+  }
+  tiles = tiles || Array.from({ length: Hex.rows }, () => Array(Hex.cols).fill(TILE.FLOOR));
+  const theme = encounter.theme && themeById(encounter.theme);
+  if (theme && (theme.hazard === 'water' || theme.hazard === 'lava')) {
+    addBattleHazards(tiles, theme, Hex.all.filter(near), center, Hex.cols - 1, 0);
+  }
+  return tiles;
+}
+
+/** Floor cells in a ring round the party, taken evenly all the way round so the monsters come from every side. */
+function ambushSpawnCells(tiles, count) {
+  const center = AMBUSH_CENTER, mid = Hex.center(center);
+  const open = cell => tiles[cell.r][cell.c] === TILE.FLOOR;
+  const angle = cell => { const p = Hex.center(cell); return Math.atan2(p.y - mid.y, p.x - mid.x); };
+  const cells = [];
+  for (const d of AMBUSH_RING) {
+    const ring = Hex.all.filter(cell => Hex.distance(cell, center) === d && open(cell) && !cells.some(c => Hex.same(c, cell)))
+      .sort((a, b) => angle(a) - angle(b));
+    if (!ring.length) continue;
+    const need = Math.min(count - cells.length, ring.length), start = Math.random() * ring.length;
+    for (let i = 0; i < need; i++) cells.push(ring[Math.floor(start + i * ring.length / need) % ring.length]);
+    if (cells.length >= count) break;
+  }
+  // Anywhere else that's free, should a crowded board run out of ring.
+  const rest = Hex.all.filter(cell => open(cell) && Hex.distance(cell, center) >= 2 && !cells.some(c => Hex.same(c, cell)));
+  while (cells.length < count && rest.length) cells.push(takeRandom(rest));
+  return cells;
+}
+
 function createBattle(encounter) {
   Guard.recoveries = 0;
+  const ambush = !!encounter.ambush && !encounter.boss && !encounter.map;
   battle = {
     encounter,
     context: encounter.context || 'test',
-    tiles: encounter.map ? encounter.map.tiles.map(row => [...row]) : arenaTiles(encounter),
+    tiles: encounter.map ? encounter.map.tiles.map(row => [...row]) : ambush ? ambushTiles(encounter) : arenaTiles(encounter),
+    ambush,
     units: [],
     round: 0,
     turnOrder: [],
@@ -83,10 +139,11 @@ function createBattle(encounter) {
     terrainCache: null,
   };
 
+  const heroSlots = ambush ? ambushHeroCells() : HERO_SLOTS;
   if (encounter.party) {
     activeHeroes(encounter.party).forEach((saved, slot) => {
       if (saved.hp <= 0) return;
-      const hero = createUnit(saved.cls, encounter.map ? encounter.map.heroCells[slot] : HERO_SLOTS[slot]);
+      const hero = createUnit(saved.cls, encounter.map ? encounter.map.heroCells[slot] : heroSlots[slot]);
       const stats = heroStats(saved, encounter.party);
       hero.stats = stats;
       hero.hp = saved.hp;
@@ -98,10 +155,10 @@ function createBattle(encounter) {
   } else {
     // Test battles: the current party's classes at full strength, or the classic four.
     const lineup = party ? activeHeroes().map(h => h.cls) : CLASSIC_LINEUP;
-    lineup.forEach((cls, slot) => battle.units.push(createUnit(cls, HERO_SLOTS[slot])));
+    lineup.forEach((cls, slot) => battle.units.push(createUnit(cls, heroSlots[slot])));
   }
 
-  const spawnCells = encounter.map ? encounter.map.spawnCells.map(c => ({ ...c })) : Hex.all.filter(cell =>
+  const spawnCells = encounter.map ? encounter.map.spawnCells.map(c => ({ ...c })) : ambush ? ambushSpawnCells(battle.tiles, encounter.enemies.length) : Hex.all.filter(cell =>
     cell.c >= ENEMY_ZONE.minC && cell.c <= ENEMY_ZONE.maxC && tileAt(cell) === TILE.FLOOR);
 
   if (encounter.boss) {
@@ -113,7 +170,14 @@ function createBattle(encounter) {
     const taken = spawnCells.findIndex(s => Hex.same(s, cell));
     if (taken >= 0) spawnCells.splice(taken, 1);
   }
-  for (const type of encounter.enemies) battle.units.push(scaleEnemy(createUnit(type, takeRandom(spawnCells)), encounter.depth || 1));
+  for (const type of encounter.enemies) {
+    const cell = ambush ? spawnCells.shift() : takeRandom(spawnCells);
+    if (cell) battle.units.push(scaleEnemy(createUnit(type, cell), encounter.depth || 1));
+  }
+  if (ambush) {                                   // everyone turns to face the middle
+    const mid = Hex.center(AMBUSH_CENTER);
+    for (const u of battle.units) if (u.team === 'enemy') u.facing = u.x < mid.x ? 1 : -1;
+  }
 
   return battle;
 }

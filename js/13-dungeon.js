@@ -1066,14 +1066,14 @@ function buyFromMerchant(merchant, index) {
 function beginEncounter(group, ambush) {
   explorer.anim = null;
   explorer.queued = null;
-  explorer.transition = { start: performance.now(), ms: paced(800 / fastForward()), group, text: group.boss ? 'BOSS!' : ambush ? 'AMBUSH!' : 'ENCOUNTER!' };
+  explorer.transition = { start: performance.now(), ms: paced(800 / fastForward()), group, ambush: !!ambush && !group.boss, text: group.boss ? 'BOSS!' : ambush ? 'AMBUSH!' : 'ENCOUNTER!' };
   Sound.play('encounter');
   return CONFIG.headless ? launchEncounter() : null;
 }
 
 /** Build the battle from the group met. Every fight is on an open room layout, wherever in the dungeon it happens. */
 function launchEncounter() {
-  const { group } = explorer.transition;
+  const { group, ambush } = explorer.transition;
   explorer.transition = null;
   return startBattle({
     label: `Depth ${dungeon.depth} · ${groupName(group)}`,
@@ -1086,6 +1086,7 @@ function launchEncounter() {
     depth: dungeon.depth,
     context: 'dungeon',
     group,
+    ambush: !!ambush,                            // ambushed: the party starts in the middle, surrounded
   });
 }
 

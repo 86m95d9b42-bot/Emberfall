@@ -47,7 +47,8 @@ async function advanceTurn() {
     const unit = nextLivingUnit();
     battle.active = unit;
     battle.hasMoved = false;
-    battle.movesLeft = unit.stats.move;          // movement can be split: move 1, act, move the rest
+    unit.slowNow = hasStatus(unit, 'slow');      // set again by tickStatuses below; needed for the budget now
+    battle.movesLeft = moveBudget(unit);         // movement can be split: move 1, act, move the rest
     battle.hasActed = false;
     battle.command = 'none';
     battle.busy = true;
@@ -70,6 +71,8 @@ async function advanceTurn() {
       if (checkOutcome()) return;
       if (unit.dead) continue;
     }
+    if (await tickStatuses(unit)) continue;                  // stunned: the turn is lost (bosses are never stunned)
+    if (checkOutcome()) return;
 
     if (unit.team === 'hero') {
       battle.busy = false;
@@ -143,7 +146,7 @@ function refreshHighlights() {
   const unit = battle.active, h = battle.highlights;
 
   if (battle.command === 'move' && !battle.hasMoved) {
-    h.reach = reachableFrom(unit, battle.movesLeft ?? unit.stats.move);
+    h.reach = reachableFrom(unit, battle.movesLeft ?? moveBudget(unit));
     for (const node of h.reach.values()) {
       if (!Hex.same(node.cell, unit) && canStandOn(unit, node.cell)) h.targets.add(Hex.key(node.cell));
     }

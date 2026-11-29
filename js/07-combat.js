@@ -10,6 +10,68 @@ const bodyOf = u => ({ x: u.x + u.offsetX, y: u.y + u.offsetY - 27 * (u.def.size
 /** Turn a unit to face a screen x position. */
 const faceToward = (u, x) => { if (Math.abs(x - u.x) > 1) u.facing = x > u.x ? 1 : -1; };
 
+/* ---- status effects ----
+   Each lives in unit.status[id] = { turns, amount } and counts down at the start of the unit's own turn.
+   Poison (unit.poison) and roots (unit.rootedTurns) are older and work the same way on their own. */
+const STATUS = {
+  stun:  { name: 'Stunned',      label: 'STUNNED',  color: '#ffe05a', bad: true, about: () => 'Loses its next turn.' },
+  slow:  { name: 'Slowed',       label: 'SLOWED',   color: '#7ab8ff', bad: true, about: () => `Moves ${RULES.slowBy} fewer hexes (never less than 1).` },
+  weak:  { name: 'Weakened',     label: 'WEAKENED', color: '#c08aff', bad: true, about: () => `Deals ${Math.round((1 - RULES.weakFactor) * 100)}% less damage.` },
+  ward:  { name: 'Warded',       label: 'WARD',     color: '#8ad8ff', about: s => `A shield soaks up the next ${s.amount} damage.` },
+  regen: { name: 'Regenerating', label: 'REGEN',    color: '#7dff9a', about: s => `Heals ${s.amount} HP at the start of each turn.` },
+};
+
+const hasStatus = (unit, id) => !!(unit && unit.status && unit.status[id] && unit.status[id].turns > 0);
+
+/** Give a unit a status for `turns` of its own turns. Bosses shrug off stuns (they're slowed instead). */
+function addStatus(unit, id, turns, amount = 0) {
+  if (!unit || unit.dead) return;
+  if (id === 'stun' && unit.def.boss) {
+    const body = bodyOf(unit);
+    Fx.floatText(body.x, body.y - 66, 'RESISTS STUN', '#cccccc');
+    id = 'slow';
+  }
+  unit.status = unit.status || {};
+  const old = unit.status[id];
+  unit.status[id] = { turns: Math.max(turns, old ? old.turns : 0), amount: Math.max(amount, old ? old.amount || 0 : 0) };
+  const def = STATUS[id], body = bodyOf(unit);
+  Fx.floatText(body.x, body.y - 52, def.label, def.color);
+  logMessage(`${unit.name} is ${def.name.toLowerCase()}.`);
+}
+
+const hasBadStatus = unit => !!unit.poison || unit.rootedTurns > 0 || Object.keys(STATUS).some(id => STATUS[id].bad && hasStatus(unit, id));
+
+/** Clear every harmful status, poison and roots included. */
+function cleanse(unit) {
+  unit.poison = null;
+  unit.rootedTurns = 0;
+  if (unit.status) for (const id of Object.keys(STATUS)) if (STATUS[id].bad) delete unit.status[id];
+}
+
+/** Slowed or weakened this turn? The active unit uses what it started its turn with; anyone else, what's coming. */
+const slowedNow = unit => (battle && battle.active === unit ? !!unit.slowNow : hasStatus(unit, 'slow'));
+const weakNow = unit => (battle && battle.active === unit ? !!unit.weakNow : hasStatus(unit, 'weak'));
+/** How far a unit may walk this turn. */
+const moveBudget = unit => (slowedNow(unit) ? Math.max(1, unit.stats.move - RULES.slowBy) : unit.stats.move);
+
+/** Count statuses down at the start of a unit's turn. Returns true if it is stunned and loses the turn. */
+async function tickStatuses(unit) {
+  const st = unit.status || {};
+  unit.slowNow = hasStatus(unit, 'slow');
+  unit.weakNow = hasStatus(unit, 'weak');
+  if (hasStatus(unit, 'regen')) await healUnit(unit, st.regen.amount, STATUS.regen.color);
+  let stunned = false;
+  if (hasStatus(unit, 'stun')) {
+    stunned = true;
+    const body = bodyOf(unit);
+    Fx.floatText(body.x, body.y - 52, 'STUNNED', STATUS.stun.color);
+    logMessage(`${unit.name} is stunned and loses the turn.`);
+    await Fx.wait(450);
+  }
+  for (const id of Object.keys(st)) if (--st[id].turns <= 0) delete st[id];
+  return stunned;
+}
+
 function placeUnit(unit, cell) {
   const pos = Hex.center(cell);
   unit.c = cell.c; unit.r = cell.r; unit.x = pos.x; unit.y = pos.y;
@@ -96,8 +158,19 @@ async function fireProjectile(attacker, target, kind) {
  * Kills the target if it drops to 0.
  */
 async function dealDamage(target, amount, { ignoreArmor = false, pierce = 0, label = '', color = null, flanked = false } = {}) {
+  const striker = battle.active;                                                   // a weakened attacker hits softer
+  if (striker && striker !== target && weakNow(striker) && !['POISON', 'BURN', 'LAVA'].includes(label)) amount = Math.max(1, Math.round(amount * RULES.weakFactor));
   let damage = ignoreArmor ? amount : Math.max(1, amount - Math.max(0, target.stats.armor - pierce));
   if (target.def.aquatic && tileAt(target) === TILE.WATER) damage = Math.max(1, Math.ceil(damage / 2));   // Mire Lurkers shrug off blows in water
+  if (hasStatus(target, 'ward')) {                                                 // a ward soaks up the hit first
+    const ward = target.status.ward, soaked = Math.min(ward.amount, damage);
+    ward.amount -= soaked; damage -= soaked;
+    if (ward.amount <= 0) delete target.status.ward;
+    const b = bodyOf(target);
+    Fx.floatText(b.x, b.y - (target.def.large ? 60 : 48), `WARD -${soaked}`, STATUS.ward.color);
+    Fx.burst(b.x, b.y, { count: 12, color: STATUS.ward.color, speed: 90, life: 0.4, size: 2.5 });
+    if (damage <= 0) { Sound.play('blunt', { x: b.x }); await Fx.wait(120); return; }
+  }
   target.hp = Math.max(0, target.hp - damage);
   target.flash = 1;
 
@@ -171,6 +244,7 @@ async function basicAttack(attacker, target) {
     const body = bodyOf(target);
     Fx.floatText(body.x, body.y - 52, 'POISONED', '#9aff5a');
   }
+  if (attacker.def.inflict && !target.dead) addStatus(target, attacker.def.inflict.id, attacker.def.inflict.turns, attacker.def.inflict.amount);
   if (!ranged && target.stats.thorns && !attacker.dead) await dealDamage(attacker, target.stats.thorns, { ignoreArmor: true, label: 'THORNS', color: '#9aff5a' });
 
   if (!ranged) await recoil(attacker);
@@ -187,7 +261,7 @@ async function push(target, dir) {
   if (!Hex.inBounds(dest) || tileAt(dest) === TILE.WALL || unitAt(dest)) {
     logMessage(`${target.name} is crushed against the obstacle!`);
     await dealDamage(target, RULES.crushDamage, { ignoreArmor: true, label: 'CRUSH', color: '#ffd35a' });
-    return;
+    return 'crushed';
   }
 
   const from = { x: target.x, y: target.y }, to = Hex.center(dest);
@@ -280,7 +354,7 @@ async function healUnit(target, amount, color = '#7dff9a') {
 const SKILLS = {
   shieldBash: {
     name: 'Shield Bash', cooldown: 3,
-    description: 'Adjacent enemy: 3 dmg and pushed 1 hex directly away. Into a pit = instant kill. Into a wall or unit = +3 crush damage.',
+    description: 'Adjacent enemy: 3 dmg and pushed 1 hex directly away. Into a pit = instant kill. Into a wall or unit = +3 crush damage, and it is Stunned for its next turn.',
     canTarget: (user, cell) => isEnemyOf(user, unitAt(cell)) && Hex.distance(user, cell) === 1,
     area: (user, cell) => [cell],
     async perform(user, cell) {
@@ -288,7 +362,7 @@ const SKILLS = {
       const dir = Hex.directionTo(user, target);
       await lunge(user, target);
       await dealDamage(target, 3 + user.stats.power);
-      if (!target.dead) await push(target, dir);
+      if (!target.dead && await push(target, dir) === 'crushed' && !target.dead) addStatus(target, 'stun', 1);
       await recoil(user);
     },
   },
@@ -371,10 +445,10 @@ const SKILLS = {
 
   mend: {
     name: 'Mend Wounds', cooldown: 2,
-    description: 'Heal yourself or an ally within 3 hexes for 8 HP, plus 2 per point of skill power, and cure poison.',
+    description: 'Heal yourself or an ally within 3 hexes for 8 HP, plus 2 per point of skill power. Cures poison, stuns, slows and weakness, and leaves a Ward that soaks up the next 4 damage (plus skill power) for 2 turns.',
     canTarget: (user, cell) => {
       const t = unitAt(cell);
-      return !!t && t.team === user.team && (t.hp < t.maxHp || !!t.poison) && Hex.distance(user, cell) <= 3;
+      return !!t && t.team === user.team && Hex.distance(user, cell) <= 3 && (t.hp < t.maxHp || hasBadStatus(t) || !hasStatus(t, 'ward'));
     },
     area: (user, cell) => [cell],
     async perform(user, cell) {
@@ -386,14 +460,15 @@ const SKILLS = {
         g.beginPath(); g.moveTo(from.x, from.y - 10); g.lineTo(lerp(from.x, to.x, Math.min(1, p * 2)), lerp(from.y - 10, to.y, Math.min(1, p * 2))); g.stroke();
       });
       user.swing = 0;
-      target.poison = null;
+      cleanse(target);
       await healUnit(target, 8 + 2 * user.stats.power, '#ffe08a');
+      addStatus(target, 'ward', 2, 4 + user.stats.power);
     },
   },
 
   smite: {
     name: 'Holy Smite', cooldown: 3,
-    description: 'Adjacent enemy: 6 holy damage that ignores armour. You heal for half the damage dealt.',
+    description: 'Adjacent enemy: 6 holy damage that ignores armour, and it is Weakened for 2 turns. You heal for half the damage dealt.',
     canTarget: (user, cell) => isEnemyOf(user, unitAt(cell)) && Hex.distance(user, cell) === 1,
     area: (user, cell) => [cell],
     async perform(user, cell) {
@@ -401,6 +476,7 @@ const SKILLS = {
       await lunge(user, target);
       Fx.burst(body.x, body.y - 20, { count: 30, color: '#ffe08a', speed: 150, life: 0.6, size: 3.5 });
       await dealDamage(target, 6 + user.stats.power, { ignoreArmor: true, label: 'SMITE', color: '#ffe08a' });
+      if (!target.dead) addStatus(target, 'weak', 2);
       await recoil(user);
       const dealt = before - Math.max(0, target.hp);
       if (dealt > 0) await healUnit(user, Math.ceil(dealt / 2), '#ffe08a');
@@ -426,7 +502,7 @@ const SKILLS = {
 
   flurry: {
     name: 'Flurry of Blows', cooldown: 2,
-    description: 'Adjacent enemy: three quick blows of 3 damage each (armour applies to each).',
+    description: 'Adjacent enemy: three quick blows of 3 damage each (armour applies to each). If it is still standing, it is Stunned for its next turn.',
     canTarget: (user, cell) => isEnemyOf(user, unitAt(cell)) && Hex.distance(user, cell) === 1,
     area: (user, cell) => [cell],
     async perform(user, cell) {
@@ -436,13 +512,14 @@ const SKILLS = {
         await dealDamage(target, 3 + Math.floor(user.stats.power / 2));
         await recoil(user);
       }
+      if (!target.dead) addStatus(target, 'stun', 1);
     },
   },
 
   song: {
     name: 'Rallying Song', cooldown: 3,
-    description: 'Heal yourself and every ally within 2 hexes for 4 HP, plus skill power. Click the Bard to sing.',
-    canTarget: (user, cell) => Hex.same(cell, user) && livingUnits(user.team).some(a => Hex.distance(user, a) <= 2 && a.hp < a.maxHp),
+    description: 'Heal yourself and every ally within 2 hexes for 4 HP, plus skill power, and they Regenerate 2 HP a turn for 2 turns. Click the Bard to sing.',
+    canTarget: (user, cell) => Hex.same(cell, user) && livingUnits(user.team).some(a => Hex.distance(user, a) <= 2 && (a.hp < a.maxHp || !hasStatus(a, 'regen'))),
     area: user => Hex.all.filter(c => Hex.distance(user, c) <= 2),
     async perform(user) {
       const foot = footOf(user);
@@ -456,14 +533,14 @@ const SKILLS = {
         }
       });
       user.swing = 0;
-      const allies = livingUnits(user.team).filter(a => Hex.distance(user, a) <= 2 && a.hp < a.maxHp);
-      for (const a of allies) await healUnit(a, 4 + user.stats.power, '#ff9ad8');
+      const allies = livingUnits(user.team).filter(a => Hex.distance(user, a) <= 2);
+      for (const a of allies) { await healUnit(a, 4 + user.stats.power, '#ff9ad8'); addStatus(a, 'regen', 2, 2); }
     },
   },
 
   entangle: {
     name: 'Entangle', cooldown: 3,
-    description: 'Range 2–4. Roots burst from a hex and its neighbours: 3 damage, and enemies there can\'t move on their next turn.',
+    description: 'Range 2–4. Roots burst from a hex and its neighbours: 3 damage, and enemies there can\'t move on their next turn and are Slowed on the one after.',
     canTarget: (user, cell) => {
       const d = Hex.distance(user, cell);
       return tileAt(cell) !== TILE.WALL && d >= 2 && d <= 4 && hasLineOfSight(user, cell);
@@ -481,13 +558,14 @@ const SKILLS = {
       for (const enemy of hit) {
         enemy.rootedTurns = 1;
         await dealDamage(enemy, 3 + user.stats.power, { label: 'ROOTED', color: '#7dff9a' });
+        if (!enemy.dead) { enemy.status = enemy.status || {}; enemy.status.slow = { turns: 2, amount: 0 }; }
       }
     },
   },
 
   drain: {
     name: 'Drain Life', cooldown: 3,
-    description: 'Range 1–4, line of sight. 5 damage that ignores armour, and you heal as much as you drain.',
+    description: 'Range 1–4, line of sight. 5 damage that ignores armour, you heal as much as you drain, and the target is Weakened for 2 turns.',
     canTarget: (user, cell) => {
       const d = Hex.distance(user, cell);
       return isEnemyOf(user, unitAt(cell)) && d >= 1 && d <= 4 && hasLineOfSight(user, cell);
@@ -507,6 +585,7 @@ const SKILLS = {
       await dealDamage(target, 5 + user.stats.power, { ignoreArmor: true, label: 'DRAIN', color: '#c08aff' });
       const dealt = before - Math.max(0, target.hp);
       if (dealt > 0) await healUnit(user, dealt, '#c08aff');
+      if (!target.dead) addStatus(target, 'weak', 2);
     },
   },
 };

@@ -64,6 +64,8 @@ const RULES = {
   crushDamage: 3,
   slamDamage: 7,
   reinforcements: 2,
+  slowBy: 2,              // Slowed: this many fewer hexes of movement (never below 1)
+  weakFactor: 0.65,       // Weakened: damage dealt is multiplied by this
 };
 
 /**

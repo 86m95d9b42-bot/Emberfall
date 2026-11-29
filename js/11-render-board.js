@@ -1184,12 +1184,57 @@ function drawUnit(unit, now) {
     ctx.fillStyle = '#9aff5a';
     ctx.beginPath(); ctx.moveTo(barX - 8, barY - 4); ctx.quadraticCurveTo(barX - 3, barY + 2, barX - 8, barY + 6); ctx.quadraticCurveTo(barX - 13, barY + 2, barX - 8, barY - 4); ctx.fill();
   }
+  drawStatusMarks(unit, foot, barX, barY, size, now);
 
   if (isActive && unit.team === 'hero') {                            // bouncing marker
     const y = barY - 16 + Math.sin(now / 200) * 3;
     ctx.fillStyle = COLOR.gold;
     ctx.beginPath(); ctx.moveTo(foot.x - 6, y); ctx.lineTo(foot.x + 6, y); ctx.lineTo(foot.x, y + 9); ctx.fill();
   }
+}
+
+/** Which statuses a unit shows right now (the active unit keeps showing what it started its turn with). */
+function shownStatuses(unit) {
+  return Object.keys(STATUS).filter(id => hasStatus(unit, id)
+    || (battle.active === unit && ((id === 'slow' && unit.slowNow) || (id === 'weak' && unit.weakNow))));
+}
+
+const STATUS_GLYPH = { stun: '★', slow: '»', weak: '▼', ward: '◆', regen: '+' };
+
+/** Little badges in a row above the health bar, stars round a stunned head, and a bubble round a warded body. */
+function drawStatusMarks(unit, foot, barX, barY, size, now) {
+  const shown = shownStatuses(unit);
+  if (!shown.length) return;
+  if (shown.includes('ward')) {
+    const pulse = 0.55 + 0.2 * Math.sin(now / 260 + unit.id);
+    const cy = foot.y - 22 * size, rx = 20 * size, ry = 30 * size;
+    ctx.save();
+    const glow = ctx.createRadialGradient(foot.x, cy, rx * 0.3, foot.x, cy, ry);
+    glow.addColorStop(0, 'rgba(138,216,255,0)'); glow.addColorStop(1, `rgba(138,216,255,${0.22 * pulse})`);
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.ellipse(foot.x, cy, rx, ry, 0, 0, TAU); ctx.fill();
+    ctx.strokeStyle = `rgba(160,225,255,${pulse})`; ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (shown.includes('stun')) {
+    for (let i = 0; i < 3; i++) {
+      const a = now / 320 + i * TAU / 3, x = foot.x + Math.cos(a) * 12 * size, y = barY + 1 + Math.sin(a) * 3.5;
+      ctx.fillStyle = Math.sin(a) > 0 ? '#ffe05a' : 'rgba(255,224,90,.55)';
+      ctx.beginPath();
+      for (let k = 0; k < 10; k++) { const r = k % 2 ? 1.6 : 4, t = k * Math.PI / 5 - Math.PI / 2; ctx.lineTo(x + Math.cos(t) * r, y + Math.sin(t) * r); }
+      ctx.fill();
+    }
+  }
+  const r = 5.5, gap = 13, y = barY - 9, x0 = barX + 5;
+  ctx.font = font(9, 900); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  shown.forEach((id, i) => {
+    const x = x0 + i * gap;
+    ctx.fillStyle = 'rgba(0,0,0,.75)'; ctx.beginPath(); ctx.arc(x, y, r + 1.2, 0, TAU); ctx.fill();
+    ctx.fillStyle = STATUS[id].color; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#1a1420'; ctx.fillText(STATUS_GLYPH[id], x, y + 0.5);
+  });
+  ctx.textBaseline = 'alphabetic';
 }
 
 function fillHex(cell, color, scale = 0.93) {

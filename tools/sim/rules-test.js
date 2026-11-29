@@ -171,6 +171,55 @@ test('Bounties never ask for a depth below the bottom', `
   for (let i = 0; i < 40; i++) { party.offers = []; refillOffers(); assert(!party.offers.some(q => q.kind === 'depth' && q.count > FINAL_DEPTH), JSON.stringify(party.offers)); }
 `);
 
+test('Stunned units lose their next turn; bosses are slowed instead', `
+  const [hero, orc, ogre] = arena([['fighter', 2, 4], ['orc', 9, 4], ['ogre', 9, 1]]);
+  addStatus(orc, 'stun', 1); addStatus(ogre, 'stun', 1);
+  assert(!hasStatus(ogre, 'stun') && hasStatus(ogre, 'slow'), 'boss should be slowed, not stunned');
+  battle.turnOrder = [orc, hero]; battle.turnIndex = -1; battle.round = 1;
+  const start = { c: orc.c, r: orc.r };
+  await advanceTurn();
+  assert(battle.active === hero, 'turn should pass to the hero');
+  assert(orc.c === start.c && orc.r === start.r, 'stunned orc moved');
+  assert(!hasStatus(orc, 'stun'), 'stun should wear off after one lost turn');
+`);
+
+test('Slowed units move two fewer hexes, never below one', `
+  const [hero, ghost] = arena([['monk', 2, 4], ['ghost', 9, 4]]);
+  assert(moveBudget(hero) === 5, 'monk moves 5');
+  addStatus(hero, 'slow', 1);
+  assert(moveBudget(hero) === 3, 'slowed monk moves 3, got ' + moveBudget(hero));
+  hero.stats.move = 2; assert(moveBudget(hero) === 1, 'never below 1');
+  hero.status = {}; hero.stats.move = 5; hero.hp = hero.maxHp = 99;
+  battle.active = ghost; await basicAttack(ghost, hero);
+  assert(hasStatus(hero, 'slow'), 'the ghost chill touch should slow');
+`);
+
+test('Weakened attackers hit softer; wards soak damage first', `
+  const [hero, orc] = arena([['fighter', 5, 4], ['orc', 6, 4]]);
+  hero.stats.armor = 0; hero.hp = hero.maxHp = 99; orc.stats.attack.damage = 10;
+  battle.active = orc; await basicAttack(orc, hero);
+  assert(hero.hp === 89, 'full hit 10, hp ' + hero.hp);
+  addStatus(orc, 'weak', 2); orc.weakNow = true; hero.hp = 99;
+  await basicAttack(orc, hero);
+  assert(hero.hp === 99 - Math.round(10 * RULES.weakFactor), 'weakened hit, hp ' + hero.hp);
+  orc.weakNow = false; hero.hp = 99;
+  addStatus(hero, 'ward', 2, 4);
+  await basicAttack(orc, hero);
+  assert(hero.hp === 93 && !hasStatus(hero, 'ward'), 'ward should soak 4 of 10, hp ' + hero.hp);
+`);
+
+test('Mend cures bad statuses and wards; Rallying Song regenerates', `
+  const [cleric, bard, ally] = arena([['cleric', 2, 4], ['bard', 3, 4], ['fighter', 3, 3]]);
+  ally.poison = { damage: 2, turns: 2 }; addStatus(ally, 'weak', 2); addStatus(ally, 'slow', 2);
+  battle.active = cleric; await SKILLS.mend.perform(cleric, ally);
+  assert(!ally.poison && !hasStatus(ally, 'weak') && !hasStatus(ally, 'slow') && hasStatus(ally, 'ward'), JSON.stringify(ally.status));
+  ally.hp = ally.maxHp - 6;
+  battle.active = bard; await SKILLS.song.perform(bard);
+  assert(hasStatus(ally, 'regen'), 'song should regenerate');
+  const hp = ally.hp; battle.active = ally; await tickStatuses(ally);
+  assert(ally.hp === Math.min(ally.maxHp, hp + 2), 'regen heals 2, ' + hp + ' -> ' + ally.hp);
+`);
+
 (async () => {
   let failed = 0;
   for (const { name, body } of tests) {

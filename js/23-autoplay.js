@@ -55,6 +55,13 @@ function simThreat(u) {
   return 1 + u.stats.attack.damage / 4 + (u.def.boss ? 1.5 : 0) + (u.def.ai === 'support' ? 0.8 : 0) + (u.def.ai === 'ranged' ? 0.3 : 0);
 }
 
+/** How much a unit's statuses hurt its side (positive = bad for the unit). */
+function simStatusValue(u) {
+  const st = u.status || {}, turns = id => (st[id] && st[id].turns > 0 ? st[id].turns : 0);
+  return turns('stun') * (4 + u.stats.attack.damage) + turns('slow') * 1.5 + turns('weak') * u.stats.attack.damage * 0.35
+    - (turns('ward') ? st.ward.amount * 0.8 : 0) - turns('regen') * (st.regen ? st.regen.amount : 0) * 0.8;
+}
+
 /** Score the whole board from the heroes' side: damage and kills are good, hero wounds and deaths bad. */
 function simValue() {
   let v = 0;
@@ -67,11 +74,13 @@ function simValue() {
       v += t * (u.maxHp - u.hp);
       if (u.rootedTurns > 0) v += 2 * t;
       if (u.poison) v += u.poison.damage * u.poison.turns * 0.7 * t;
+      v += simStatusValue(u) * t;
     } else {
       if (u.dead) { v -= 2.2 * u.maxHp + 30; continue; }
       const missing = u.maxHp - u.hp;
       v -= missing * (1.2 + missing / u.maxHp);
       if (u.poison) v -= u.poison.damage * u.poison.turns;
+      v -= simStatusValue(u) * 1.5;
     }
   }
   for (const trap of battle.traps) {
@@ -92,8 +101,10 @@ function simIncoming(unit, cell, enemies = livingUnits('enemy')) {
   let incoming = 0;
   for (const e of enemies) {
     const d = Hex.distance(e, cell);
-    const reach = (e.rootedTurns > 0 ? 0 : e.stats.move) + e.stats.attack.maxRange;
-    if (d <= reach) incoming += Math.max(1, e.stats.attack.damage - unit.stats.armor) * (d <= e.stats.attack.maxRange ? 1 : 0.75);
+    if (hasStatus(e, 'stun')) continue;
+    const reach = (e.rootedTurns > 0 ? 0 : moveBudget(e)) + e.stats.attack.maxRange;
+    const hit = Math.max(1, Math.round(e.stats.attack.damage * (hasStatus(e, 'weak') ? RULES.weakFactor : 1)) - unit.stats.armor);
+    if (d <= reach) incoming += hit * (d <= e.stats.attack.maxRange ? 1 : 0.75);
   }
   return incoming * Math.min(1, 1.6 / Math.max(1, livingUnits('hero').length) + 0.25);
 }

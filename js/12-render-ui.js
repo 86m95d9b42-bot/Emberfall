@@ -176,7 +176,13 @@ function tooltipContent() {
     const detail = unit.team === 'hero'
       ? `${SKILLS[def.skill].name} ${unit.cooldown > 0 ? `(ready in ${unit.cooldown})` : 'ready'}`
       : `${unit.stats.attack.name} ${unit.stats.attack.damage} dmg${unit.stats.attack.maxRange > 1 ? `, range ${unit.stats.attack.maxRange}` : ''}`;
-    return { title: `${unit.name}  ${unit.hp}/${unit.maxHp} HP`, body: `Move ${unit.stats.move} · Armor ${unit.stats.armor}. ${detail}.` };
+    const effects = shownStatuses(unit).map(id => {
+      const st = (unit.status && unit.status[id]) || { turns: 0, amount: 0 };
+      return `${STATUS[id].name}${st.turns > 0 ? ` (${st.turns} turn${st.turns > 1 ? 's' : ''})` : ' (this turn)'}: ${STATUS[id].about(st)}`;
+    });
+    if (unit.poison) effects.unshift(`Poisoned (${unit.poison.turns}): takes ${unit.poison.damage} a turn.`);
+    if (unit.rootedTurns > 0) effects.unshift("Rooted: can't move next turn.");
+    return { title: `${unit.name}  ${unit.hp}/${unit.maxHp} HP`, body: `Move ${moveBudget(unit)} · Armor ${unit.stats.armor}. ${detail}.${effects.length ? ' ' + effects.join(' ') : ''}` };
   }
   const tile = tileAt(battle.hover);
   if (tile === TILE.PIT) return { title: 'Pit', body: 'Impassable. Knock enemies in with Shield Bash!' };
