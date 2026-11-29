@@ -575,7 +575,279 @@ function texturesFor(theme, depth = 1) {
     set.floorGlow = lava.glow;
     set.floor = lava.colour[0];
   } else set.floor = floorTextureFor(style.floor, style.floorColor, seed + 60, theme.floor === 'wet');
+  set.styleId = styleId;
   return (Ray.themeTextures[key] = set);
+}
+
+/* ---- wall decorations: sconces, banners, niches, chains and the like, on single wall faces ---- */
+
+/** Distance from (x, y) to the segment (ax, ay)–(bx, by). */
+function segDist(x, y, ax, ay, bx, by) {
+  const vx = bx - ax, vy = by - ay, t = clamp(((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy || 1), 0, 1);
+  return Math.hypot(x - ax - vx * t, y - ay - vy * t);
+}
+const mixRgb = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const scaleRgb = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
+const IRON = [78, 78, 88];
+const HERALDRY = [[150, 28, 34], [34, 56, 140], [36, 96, 48], [104, 38, 120], [26, 24, 30]];
+
+/** Inside an arched niche: a rectangle with a round top. */
+const inArch = (x, y, cx, half, top, bottom) => Math.abs(x - cx) <= half && y <= bottom && (y >= top + half || Math.hypot(x - cx, y - top - half) <= half);
+
+/** How far (x, y) is inside the arch (0 on its edge), for rims. */
+function archDepth(x, y, cx, half, top, bottom) {
+  const side = half - Math.abs(x - cx), base = bottom - y;
+  const round = y < top + half ? half - Math.hypot(x - cx, y - top - half) : Infinity;
+  return Math.min(side, base, round);
+}
+
+/**
+ * Each painter gets a pixel (x, y, with y = 0 at the top of the wall), the wall's own colour there,
+ * a variant, an animation frame and the wall's average colour. It returns the colour to show, and
+ * optionally a fourth value, 0–1: how brightly that pixel shines by its own light.
+ */
+const WALL_DECOR = {
+  /** A burning torch in an iron sconce, with soot above it and its glow on the stone around. */
+  torch: { room: 4, hall: 2, frames: 3, paint(x, y, w, v, f) {
+    const sway = [0, 1, -1][f], tall = [0, 2, 1][f], top = 5 - tall, base = 27;
+    if (y >= top && y < base) {
+      const t = (y - top) / (base - top), cx = 32 + sway * (1 - t) * 1.6;
+      const half = Math.sin(Math.min(1, t * 1.2) * Math.PI / 2) * 5.6 * (t > 0.85 ? 1 - (t - 0.85) * 3 : 1);
+      const d = Math.abs(x - cx) / Math.max(0.01, half);
+      if (d < 1) return [...(d < 0.4 && t > 0.35 ? [255, 246, 205] : d < 0.75 ? [255, 186, 66] : [228, 96, 28]), 1];
+    }
+    if (y >= 27 && y <= 31 && Math.abs(x - 32) <= 6 - (y - 27) * 0.7) return y === 27 ? [140, 130, 120] : scaleRgb(IRON, 1.1 - Math.abs(x - 32) * 0.08);
+    if (y > 31 && y <= 44 && Math.abs(x - 32) <= 1.2) return x < 32 ? [104, 70, 40] : [76, 50, 28];          // the handle
+    if (y >= 39 && y <= 47 && Math.abs(x - 32) <= 4) return scaleRgb(IRON, y === 39 || Math.abs(x - 32) === 4 ? 0.7 : 0.95);   // wall plate
+    if ((y === 43) && Math.abs(x - 32) <= 4) return [150, 150, 160];
+    let c = w;
+    if (y < 10 && Math.abs(x - 32) < 7 - y * 0.3) c = scaleRgb(c, 0.35 + y * 0.05);                         // soot
+    const d = Math.hypot(x - 32, (y - 18) * 0.9);
+    if (d < 27) { const g = 0.62 * (1 - d / 27) ** 1.5; return [...mixRgb(c, [c[0] * 1.25 + 20, c[1] * 1.0 + 6, c[2] * 0.7], g), g]; }
+    return c;
+  } },
+
+  /** A hanging banner in a heraldic colour, with a gold device and trim. */
+  banner: { room: 2.2, hall: 0.4, paint(x, y, w, v) {
+    const cloth = HERALDRY[v % HERALDRY.length], gold = [206, 164, 64];
+    if (y >= 3 && y <= 5 && x >= 15 && x <= 49) return scaleRgb([110, 74, 42], y === 3 ? 1.2 : 0.9);       // the rod
+    if (Math.hypot(x - 15, y - 4) < 2.4 || Math.hypot(x - 49, y - 4) < 2.4) return gold;
+    const bottom = 46 + (12 - Math.abs(x - 32)) * 0.6;
+    if (x >= 20 && x <= 44 && y > 5 && y <= bottom) {
+      const fold = 0.82 + 0.18 * Math.sin((x - 20) / 2.3);
+      if (x <= 21 || x >= 43 || y >= bottom - 1.6) return scaleRgb(gold, fold);
+      const dx = Math.abs(x - 32), cy = 25, r = Math.hypot(x - 32, y - cy);
+      const device = v % 3 === 0 ? r > 5 && r < 7.5
+        : v % 3 === 1 ? (dx < 1.6 && y > 13 && y < 38) || (Math.abs(y - 22) < 1.6 && dx < 8)
+        : Math.abs(y - (31 - dx * 0.9)) < 1.8 && dx < 9 || Math.abs(y - (39 - dx * 0.9)) < 1.8 && dx < 9;
+      return scaleRgb(device ? gold : cloth, fold * (1 - (y - 6) / 220));
+    }
+    if (x >= 45 && x <= 46 && y > 6 && y < bottom) return scaleRgb(w, 0.5);                             // its shadow
+    return w;
+  } },
+
+  /** A painted shield over two crossed swords. */
+  shield: { room: 1.2, hall: 0.2, paint(x, y, w, v) {
+    const dx = Math.abs(x - 32), halfW = y < 32 ? 12 : 12 * Math.sqrt(Math.max(0, 1 - ((y - 32) / 17) ** 2));
+    if (y >= 15 && y <= 49 && dx < halfW) {
+      const light = 1.12 - (x - 20) / 24 * 0.35;
+      if (y <= 16.5 || dx > halfW - 1.8) return scaleRgb([196, 160, 70], light);
+      const a = HERALDRY[v % HERALDRY.length], b = v & 1 ? [214, 206, 186] : [200, 160, 64];
+      if (Math.abs(y - (36 - dx * 0.8)) < 2) return scaleRgb(b, light);                                    // chevron
+      return scaleRgb(x < 32 ? a : mixRgb(a, b, 0.75), light);
+    }
+    for (const [ax, ay, bx, by] of [[13, 10, 51, 55], [51, 10, 13, 55]]) {
+      const ux = Math.sign(bx - ax);
+      if (segDist(x, y, ax + ux * 5, ay + 6, bx, by) < 1.4) return segDist(x, y, ax + ux * 5, ay + 6, bx, by) < 0.6 ? [212, 214, 226] : [140, 142, 156];
+      if (segDist(x, y, ax, ay, ax + ux * 5, ay + 6) < 1.3) return [92, 56, 30];                            // grip
+      if (segDist(x, y, ax + ux * 5 - 3, ay + 6 + 3 * ux, ax + ux * 5 + 3, ay + 6 - 3 * ux) < 1.1) return [200, 164, 70];   // crossguard
+      if (Math.hypot(x - ax, y - ay) < 1.8) return [200, 164, 70];                                         // pommel
+    }
+    if (y >= 17 && y <= 50 && Math.abs(x - 33.5) < (y < 33 ? 12 : 12 * Math.sqrt(Math.max(0, 1 - ((y - 33) / 17) ** 2)))) return scaleRgb(w, 0.5);
+    return w;
+  } },
+
+  /** A face carved in relief from the wall's own stone; some hold an iron ring in their mouths. */
+  mask: { room: 1, hall: 0.5, paint(x, y, w, v, f, avg) {
+    const dx = (x - 32) / 11, dy = (y - 28) / 13, d = dx * dx + dy * dy;
+    if (v & 1) { const r = Math.hypot(x - 32, y - 44); if (r > 3.8 && r < 5.4) return scaleRgb(IRON, x < 32 ? 1.4 : 0.9); }
+    if (d < 1) {
+      const nz = Math.sqrt(1 - d), s = 0.78 + (-dx * 0.35 - dy * 0.45 + nz * 0.55) * 0.6;
+      if (Math.hypot(x - 27.5, (y - 25) * 1.6) < 2.3 || Math.hypot(x - 36.5, (y - 25) * 1.6) < 2.3) return [16, 12, 12];
+      if (Math.hypot(x - 32, (y - 36) * 1.4) < 3.4) return [14, 10, 10];                                   // open mouth
+      if (y >= 21 && y <= 22 && Math.abs(x - 32) < 8) return scaleRgb(avg, 1.35);                          // brow
+      if (Math.abs(x - 32) < 1.6 && y >= 25 && y <= 31) return scaleRgb(avg, x > 32 ? 0.8 : 1.3);          // nose
+      return scaleRgb(avg, d > 0.82 ? s * 0.6 : s);
+    }
+    if (d < 1.25 && x > 30 && y > 26) return scaleRgb(w, 0.5);
+    return w;
+  } },
+
+  /** A small arched niche with three lit candles. */
+  candles: { room: 1.1, hall: 0.6, paint(x, y, w, v, f, avg) {
+    const cx = 32, half = 10, top = 18, bottom = 44;
+    if (y >= 44 && y <= 46 && Math.abs(x - cx) <= 12) return scaleRgb(avg, y === 46 ? 0.6 : 1.25);       // sill
+    if (!inArch(x, y, cx, half, top, bottom)) return w;
+    if (archDepth(x, y, cx, half, top, bottom) < 1.5) return scaleRgb(avg, 0.55);
+    for (const [px, tip] of [[26, 37], [32, 34], [38, 39]]) {
+      const fd = Math.hypot(x - px, (y - tip + 4) * 0.5);
+      if (fd < 2.2) return fd < 1 ? [255, 248, 210, 1] : [255, 170, 60, 1];
+      if (Math.abs(x - px + 0.5) <= 1 && y >= tip && y < 44) return [x < px ? 236 : 196, x < px ? 226 : 184, x < px ? 200 : 156, 0.45];
+    }
+    const g = 0.55 * Math.max(0, 1 - Math.hypot(x - 32, y - 33) / 15);
+    return [...mixRgb(scaleRgb(avg, 0.22), [120, 70, 30], g), g];
+  } },
+
+  /** A bone-lined niche with a skull on its ledge. */
+  skull: { room: 0.8, hall: 1.2, paint(x, y, w, v, f, avg) {
+    const cx = 32, half = 12, top = 14, bottom = 44;
+    if (y >= 44 && y <= 47 && Math.abs(x - cx) <= 14) return scaleRgb(avg, y === 47 ? 0.5 : 1.2);
+    if (!inArch(x, y, cx, half, top, bottom)) return w;
+    const rim = archDepth(x, y, cx, half, top, bottom);
+    if (rim < 2) return scaleRgb(avg, rim < 1 ? 0.5 : 1.25);
+    const bone = scaleRgb([198, 188, 160], 1.1 - (x - 25) / 14 * 0.35);
+    if (Math.hypot(x - 29.5, y - 36) < 1.9 || Math.hypot(x - 34.5, y - 36) < 1.9) return [22, 16, 14];
+    if (Math.abs(x - 32) < 0.8 && y >= 38 && y <= 39) return [22, 16, 14];
+    if (Math.hypot(x - 32, (y - 35) * 1.05) < 7 && y <= 40) return bone;
+    if (Math.abs(x - 32) <= 4 && y > 40 && y <= 43) return y === 42 && (x & 1) ? [30, 24, 20] : bone;
+    if (v & 1 && Math.abs(y - 42.5) < 1 && Math.abs(x - 32) > 6 && Math.abs(x - 32) < 10) return scaleRgb(bone, 0.85);   // a bone beside it
+    return scaleRgb(avg, 0.16 + (y - top) / (bottom - top) * 0.14);
+  } },
+
+  /** Two chains with shackles hanging from rings. */
+  chains: { room: 0.8, hall: 1.4, paint(x, y, w, v) {
+    const iron = (x, y) => {
+      for (const cx of v & 1 ? [32] : [22, 42]) {
+        const r = Math.hypot(x - cx, y - 10);
+        if (r > 1.5 && r < 3.2) return 1;
+        if (y > 12 && y < 34) {
+          const link = ((y - 13) >> 2) & 1, ly = (y - 13) & 3;
+          if (link ? x === cx : Math.abs(x - cx) === 1 || (Math.abs(x - cx) < 1 && (ly === 0 || ly === 3))) return link ? 0.8 : 1.15;
+        }
+        const c = Math.hypot(x - cx, y - 37.5);
+        if (y >= 34 && c > 2.4 && c < 4.2) return 1.3;
+      }
+      return 0;
+    };
+    const k = iron(x, y);
+    if (k) return scaleRgb(IRON, k);
+    if (iron(x - 1, y - 1)) return scaleRgb(w, 0.45);
+    return w;
+  } },
+
+  /** An iron drain grate low on the wall, with a damp stain trickling down to it. */
+  grate: { room: 0.4, hall: 1.2, paint(x, y, w, v) {
+    if (x >= 16 && x <= 48 && y >= 38 && y <= 61) {
+      const arch = y < 44 && Math.hypot(x - 32, (y - 44) * 2.6) > 16;
+      if (arch) return w;
+      if (x <= 18 || x >= 46 || y >= 59 || Math.hypot(x - 32, (y - 44) * 2.6) > 13.5 && y < 44) return scaleRgb(IRON, x <= 18 || y < 44 ? 1.25 : 0.8);
+      if ((x - 19) % 5 < 2) return scaleRgb(IRON, (x - 19) % 5 ? 0.7 : 1.2);
+      if ((y - 45) % 7 === 0) return scaleRgb(IRON, 0.9);
+      return [8 + hash(x, y, 5) * 6, 9, 11];
+    }
+    if (y > 61 && Math.abs(x - 32 - Math.sin(x) * 0.5) < 6) return mixRgb(scaleRgb(w, 0.5), [40, 64, 30], 0.45);   // slime spilling out
+    const drip = Math.abs(x - 32 - Math.sin(y / 4) * 1.2) < 1.2 + (38 - y) * 0.03;
+    if (y > 14 && y < 38 && drip) return mixRgb(scaleRgb(w, 0.75), [40, 60, 32], 0.2);
+    return w;
+  } },
+
+  /** A cobweb strung across the top corner. */
+  cobweb: { room: 0.8, hall: 2, paint(x, y, w, v) {
+    const cx = v & 1 ? 63 - x : x, r = Math.hypot(cx, y), a = Math.atan2(y, cx);
+    if (r > 34) return w;
+    const strand = [0.1, 0.45, 0.8, 1.15, 1.47].some(s => Math.abs(a - s) * r < 0.75);
+    const ring = [6, 11, 17, 23, 29].some(R => Math.abs(r - R - 1.6 * Math.abs(Math.sin(a * 5.6))) < 0.65);
+    if (strand || ring) return mixRgb(w, [215, 215, 225], r < 5 ? 0.85 : 0.68);
+    return r < 30 ? mixRgb(w, [150, 150, 160], 0.08) : w;                                                // a dusty haze
+  } },
+
+  /** A long crack running down the wall, with a couple of branches. */
+  crack: { room: 0.8, hall: 1.6, paint(x, y, w, v) {
+    const px = yy => 30 + 6 * Math.sin(yy / 7 + v * 1.7) + 2.5 * Math.sin(yy / 3.1 + v);
+    const main = y > 2 && y < 56 && Math.abs(x - px(y)) < 0.9;
+    const branch = segDist(x, y, px(22), 22, px(22) - 12, 33) < 0.7 || segDist(x, y, px(38), 38, px(38) + 10, 48) < 0.7;
+    if (main || branch) return scaleRgb(w, 0.25);
+    if (y > 2 && y < 56 && Math.abs(x - px(y) - 1.5) < 0.6) return scaleRgb(w, 1.15);
+    return w;
+  } },
+
+  /** A rune circle cut into the stone, glowing faintly. */
+  rune: { room: 0.4, hall: 0.4, paint(x, y, w, v) {
+    const col = [[170, 120, 255], [90, 230, 200], [255, 96, 70]][v % 3], cx = 32, cy = 28, r = Math.hypot(x - cx, y - cy);
+    const glyph = r > 11 && r < 12.6
+      || (v % 3 === 0 ? [[32, 19, 40, 34], [40, 34, 24, 34], [24, 34, 32, 19]]
+        : v % 3 === 1 ? [[32, 19, 32, 38], [32, 26, 25, 19], [32, 26, 39, 19]]
+        : [[24, 28, 32, 22], [32, 22, 40, 28], [40, 28, 32, 34], [32, 34, 24, 28]]).some(s => segDist(x, y, ...s) < 0.85);
+    if (glyph) return [...col, 0.95];
+    if (v % 3 === 2 && r < 2.2) return [...col, 0.95];
+    if (r < 20) { const g = 0.2 * (1 - r / 20); return [...mixRgb(w, col, g), g]; }
+    return w;
+  } },
+};
+
+/** How much more (or less) often each decoration shows up with each wall style. */
+const STYLE_DECOR = {
+  marble:    { banner: 2, shield: 2, mask: 2, cobweb: 0.4, crack: 0.4, grate: 0.3 },
+  stucco:    { banner: 1.6, shield: 1.5, mask: 1.5, grate: 0.5 },
+  wood:      { shield: 1.8, banner: 1.4, grate: 0.3, mask: 0.4 },
+  redBrick:  { grate: 1.6, cobweb: 1.3 },
+  rough:     { skull: 2, chains: 1.8, banner: 0.3, shield: 0.3, mask: 0.5 },
+  roughLava: { skull: 2, chains: 1.5, rune: 2.5, banner: 0.2, shield: 0.2, cobweb: 0.3, candles: 0.5 },
+  metal:     { grate: 3, chains: 1.6, banner: 0.2, mask: 0.1, shield: 0.4, cobweb: 0.6, candles: 0.3, skull: 0.5 },
+};
+
+/** The face of a wall square, by which neighbour it looks onto: north, east, south, west. */
+const FACE_STEP = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
+/**
+ * Which wall faces of a floor carry a decoration, worked out once per floor. Only faces that look
+ * onto open floor get one (more in rooms than in corridors), torches are spaced apart, and the same
+ * decoration is not put twice in a row along a wall.
+ */
+function wallDecorMap(floor, styleId) {
+  Ray.decorMaps = Ray.decorMaps || new WeakMap();
+  const cached = Ray.decorMaps.get(floor.grid);
+  if (cached) return cached;
+  const grid = floor.grid, n = DUNGEON.size, map = new Map(), salt = floor.depth * 977 + 13;
+  const ids = Object.keys(WALL_DECOR), tilt = STYLE_DECOR[styleId] || {}, torches = [];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    if (!isWallTile(grid[y][x])) continue;
+    for (let face = 0; face < 4; face++) {
+      const [dx, dy] = FACE_STEP[face], fx = x + dx, fy = y + dy;
+      if (!inMap(fx, fy) || grid[fy][fx] !== MAP.FLOOR) continue;
+      const room = !!roomAt(floor, fx, fy), h = (k) => hash(x * 4 + face, y, salt + k);
+      if (h(0) > (room ? 0.34 : 0.2)) continue;
+      const along = [map.get(((y - dx) * n + (x + dy)) * 4 + face), map.get(((y + dx) * n + (x - dy)) * 4 + face)];
+      const nearTorch = torches.some(t => Math.max(Math.abs(t.x - fx), Math.abs(t.y - fy)) <= 2);
+      const weights = ids.map(id => (nearTorch && id === 'torch') || along.some(d => d && d.id === id) ? 0
+        : WALL_DECOR[id][room ? 'room' : 'hall'] * (tilt[id] ?? 1));
+      let roll = h(1) * weights.reduce((a, b) => a + b, 0), pick = 0;
+      while (pick < ids.length - 1 && roll >= weights[pick]) roll -= weights[pick++];
+      if (!weights[pick]) continue;
+      const id = ids[pick];
+      if (id === 'torch') torches.push({ x: fx, y: fy });
+      map.set((y * n + x) * 4 + face, { id, v: Math.floor(h(2) * 6), phase: Math.floor(h(3) * 3) });
+    }
+  }
+  Ray.decorMaps.set(floor.grid, map);
+  return map;
+}
+
+/** A wall texture with a decoration painted on it (and what of it shines), built the first time it is seen. */
+function decoratedTexture(textures, cell, decor, frame) {
+  const cache = textures.decor || (textures.decor = {}), key = `${cell}:${decor.id}:${decor.v}:${frame}`;
+  if (cache[key]) return cache[key];
+  const base = textures[cell] || textures[MAP.WALL], avg = [0, 0, 0];
+  for (let i = 0; i < base.length; i += 3) { avg[0] += base[i]; avg[1] += base[i + 1]; avg[2] += base[i + 2]; }
+  for (let k = 0; k < 3; k++) avg[k] /= 4096;
+  const glow = new Uint8Array(64 * 64), paint = WALL_DECOR[decor.id].paint;
+  let shines = false;
+  const tex = makeTexture((x, y) => {
+    const i = (y * 64 + x) * 3, out = paint(x, y, [base[i], base[i + 1], base[i + 2]], decor.v, frame, avg);
+    if (out.length > 3 && out[3] > 0) { glow[y * 64 + x] = clamp(Math.round(out[3] * 255), 0, 255); shines = true; }
+    return out;
+  });
+  return (cache[key] = { tex, glow: shines ? glow : null });
 }
 
 /** A sprite pre-rendered at nine brightness levels, so distant things fade into the dark. */
@@ -820,7 +1092,8 @@ function renderRaycast(now) {
   // Walls: one DDA ray per screen column. Doors and gates are thin walls through the middle of their
   // square: a ray that misses the door leaf (or slips between gate bars) carries on behind it.
   doorTextures(textures);
-  const doors = dungeon.doors;
+  const doors = dungeon.doors, decorMap = wallDecorMap(dungeon, textures.styleId);
+  const torchTick = Math.floor(now / 110);
   for (let x = 0; x < w; x++) {
     const cam = 2 * x / w - 1;
     const rdx = dirX + planeX * cam, rdy = dirY + planeY * cam;
@@ -851,7 +1124,7 @@ function renderRaycast(now) {
       if (cell !== MAP.FLOOR && cell !== MAP.PILLAR) break;           // pillars are drawn as sprites
     }
 
-    let perp, tx, tex, shade;
+    let perp, tx, tex, shade, glow = null;
     if (doorHit) {
       perp = Math.max(0.0001, doorHit.t);
       tx = clamp((doorHit.u * 64) | 0, 0, 63);
@@ -868,6 +1141,13 @@ function renderRaycast(now) {
       const jamb = cameFrom && ((cameFrom.axis === 'x' && side === 1) || (cameFrom.axis === 'y' && side === 0));
       tex = jamb ? textures.jamb : cell === MAP.LOCKED ? lockTexture(textures, mx, my) : textures[cell] || textures[MAP.WALL];
       shade = side ? 0.72 : 1;
+      // the face the ray struck: 0 north, 1 east, 2 south, 3 west
+      const decor = !jamb && mx >= 0 && my >= 0 && mx < n && my < n && decorMap.get((my * n + mx) * 4 + (side === 0 ? (stepX > 0 ? 3 : 1) : (stepY > 0 ? 0 : 2)));
+      if (decor) {
+        const frames = WALL_DECOR[decor.id].frames || 1;
+        const d = decoratedTexture(textures, cell, decor, (torchTick + decor.phase) % frames);
+        tex = d.tex; glow = d.glow;
+      }
     }
     zbuf[x] = perp;
 
@@ -876,7 +1156,14 @@ function renderRaycast(now) {
     const y0 = Math.max(0, Math.floor(top)), y1 = Math.min(h, Math.ceil(top + lineH));
     let texPos = (y0 - top) * step;
     const L = torchLight(perp) * flicker * shade, lr = L * tr, lg = L * tg, lb = L * tb;
-    for (let y = y0; y < y1; y++) {
+    if (glow) {
+      // a lit torch, candle or rune shines by its own light, so it shows from far down a dark corridor
+      for (let y = y0; y < y1; y++) {
+        const p = (((texPos | 0) & 63) * 64) + tx, t = p * 3, i = (y * w + x) * 4, gv = glow[p] * flicker / 255;
+        data[i] = tex[t] * Math.max(lr, gv); data[i + 1] = tex[t + 1] * Math.max(lg, gv * 0.92); data[i + 2] = tex[t + 2] * Math.max(lb, gv * 0.85); data[i + 3] = 255;
+        texPos += step;
+      }
+    } else for (let y = y0; y < y1; y++) {
       const t = ((((texPos | 0) & 63) * 64) + tx) * 3, i = (y * w + x) * 4;
       data[i] = tex[t] * lr; data[i + 1] = tex[t + 1] * lg; data[i + 2] = tex[t + 2] * lb; data[i + 3] = 255;
       texPos += step;
