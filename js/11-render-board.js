@@ -381,22 +381,34 @@ shaman: {
     top: -50,
     custom(g, pose) {
       g.save();
-      g.globalAlpha *= 0.8;
       const sway = Math.sin(pose.breathe * 2) * 1.5;
+      g.translate(0, Math.sin(pose.breathe * 1.3) * 1 - 2);                        // floats a little above the floor
+      softGlow(g, 1, -28, 24, 'rgba(170,210,255,.22)');
+      g.globalAlpha *= 0.86;
+      const shape = () => {
+        g.beginPath();
+        g.arc(1, -36, 10, Math.PI, 0);
+        g.lineTo(11, -22);
+        g.quadraticCurveTo(9 + sway, -10, 5, -4); g.quadraticCurveTo(2, -10, -1, -3);
+        g.quadraticCurveTo(-4, -10, -7 + sway, -5); g.quadraticCurveTo(-10, -14, -9, -24);
+        g.closePath();
+      };
       const grad = g.createLinearGradient(0, -48, 0, -2);
-      grad.addColorStop(0, '#f0f8ff'); grad.addColorStop(1, 'rgba(168,200,232,0.15)');
-      g.fillStyle = grad;
-      g.beginPath();
-      g.arc(1, -36, 10, Math.PI, 0);
-      g.lineTo(11, -22);
-      g.quadraticCurveTo(9 + sway, -10, 5, -4); g.quadraticCurveTo(2, -10, -1, -3);
-      g.quadraticCurveTo(-4, -10, -7 + sway, -5); g.quadraticCurveTo(-10, -14, -9, -24);
-      g.closePath(); g.fill();
-      limb(g, 8, -24, 15 + sway, -20, 3, 'rgba(230,240,255,.8)');
+      grad.addColorStop(0, '#ffffff'); grad.addColorStop(0.4, '#dbe9fa'); grad.addColorStop(1, 'rgba(168,200,232,0.04)');
+      shape(); g.fillStyle = grad; g.fill();
+      const inner = g.createRadialGradient(-3, -38, 1, 4, -26, 18);                // the lit side and the hollow inside
+      inner.addColorStop(0, 'rgba(255,255,255,.55)'); inner.addColorStop(0.6, 'rgba(255,255,255,0)'); inner.addColorStop(1, 'rgba(60,90,150,.3)');
+      g.fillStyle = inner; g.fill();
+      g.strokeStyle = 'rgba(230,242,255,.45)'; g.lineWidth = 0.8; g.stroke();
+      g.strokeStyle = 'rgba(200,225,255,.35)'; g.lineWidth = 1; g.lineCap = 'round';   // wisps trailing off the hem
+      for (const [x, d] of [[-6, -1], [0, 1], [6, -1]]) { g.beginPath(); g.moveTo(x, -10); g.quadraticCurveTo(x + d * 3 + sway, -4, x + d * 2 - 2, 2); g.stroke(); }
+      limb(g, 8, -24, 15 + sway, -20, 3.4, 'rgba(230,240,255,.75)');              // reaching arm
+      for (const d of [-1.2, 0, 1.2]) limb(g, 15 + sway, -20, 17.5 + sway, -20 + d * 1.4, 0.9, 'rgba(230,240,255,.7)');
       g.fillStyle = '#1a2a3a';
-      g.beginPath(); g.ellipse(3, -37, 1.8, 2.6, 0, 0, TAU); g.fill();
-      g.beginPath(); g.ellipse(7, -37, 1.8, 2.6, 0, 0, TAU); g.fill();
-      g.beginPath(); g.ellipse(5, -31, 1.6, 2.2, 0, 0, TAU); g.fill();
+      g.beginPath(); g.ellipse(3, -37, 1.9, 2.7, 0, 0, TAU); g.fill();
+      g.beginPath(); g.ellipse(7, -37, 1.9, 2.7, 0, 0, TAU); g.fill();
+      ball(g, 3.3, -36.6, 0.7, '#9adfff'); ball(g, 7.3, -36.6, 0.7, '#9adfff');        // cold pinpoints
+      g.fillStyle = '#1a2a3a'; g.beginPath(); g.ellipse(5, -30.5, 1.7, 2.5, 0, 0, TAU); g.fill();
       g.restore();
     },
   },
@@ -405,14 +417,34 @@ shaman: {
     top: -42,
     custom(g, pose) {
       const r = 15 + pose.breathe * 0.8;
-      for (const s of [-1, 1]) limb(g, s * 6, -8, s * 7 + pose.walk * s * 0.4, -1, 5, '#5a6a2a');
-      g.fillStyle = '#8aa84a'; g.beginPath(); g.arc(0, -21, r, 0, TAU); g.fill();
-      g.strokeStyle = OUTLINE; g.lineWidth = 1.4; g.stroke();
-      g.fillStyle = '#a8c86a'; g.beginPath(); g.ellipse(2, -16, r * 0.6, r * 0.45, 0, 0, TAU); g.fill();
-      for (const [x, y, s] of [[-8, -28, 2.6], [6, -31, 2], [-4, -12, 1.8], [10, -18, 2.2]]) { ball(g, x, y, s, '#d8f05a'); ball(g, x - s * 0.3, y - s * 0.3, s * 0.4, '#fff'); }
-      ball(g, 5, -27, 1.6, '#3a1a1a'); ball(g, 10, -26, 1.4, '#3a1a1a');
-      g.strokeStyle = '#3a1a1a'; g.lineWidth = 1.4; g.beginPath(); g.arc(8, -21, 3, 0.2, Math.PI - 0.2); g.stroke();
-      limb(g, 12, -16, 17, -11, 3, '#7a983a');
+      for (const s of [-1, 1]) shadedLimb(g, s * 6, -8, s * 7 + pose.walk * s * 0.4, -1, 5, '#5a6a2a', s < 0 ? 0.75 : 1);
+      ball(g, 0, -21, r + 0.9, OUTLINE);
+      const body = g.createRadialGradient(-5, -28, 2, 0, -21, r);
+      body.addColorStop(0, '#d4ea8a'); body.addColorStop(0.5, '#8aa84a'); body.addColorStop(1, '#4e6a24');
+      ball(g, 0, -21, r, body);
+      const belly = g.createRadialGradient(3, -14, 1, 2, -16, r * 0.62);
+      belly.addColorStop(0, 'rgba(220,236,160,.75)'); belly.addColorStop(1, 'rgba(168,200,106,0)');
+      g.fillStyle = belly; g.beginPath(); g.ellipse(2, -16, r * 0.62, r * 0.48, 0, 0, TAU); g.fill();
+      g.strokeStyle = 'rgba(110,40,70,.35)'; g.lineWidth = 0.8; g.lineCap = 'round';        // veins
+      g.beginPath(); g.moveTo(-12, -16); g.quadraticCurveTo(-8, -20, -9, -26); g.moveTo(-9, -21); g.lineTo(-5, -22);
+      g.moveTo(9, -10); g.quadraticCurveTo(12, -14, 13, -20); g.stroke();
+      for (const [x, y, s] of [[-8, -28, 2.6], [6, -31, 2], [-4, -12, 1.8], [10, -18, 2.2], [-11, -19, 1.5]]) {
+        ball(g, x, y, s + 0.7, '#5e7a2a');
+        const pus = g.createRadialGradient(x - s * 0.3, y - s * 0.3, 0.2, x, y, s);
+        pus.addColorStop(0, '#fbffc0'); pus.addColorStop(1, '#b8d040');
+        ball(g, x, y, s, pus); ball(g, x - s * 0.35, y - s * 0.35, s * 0.3, '#fff');
+      }
+      for (const ex of [5, 10]) {                                                       // droopy eyes
+        ball(g, ex, -27, 1.9, '#e8e8a0'); ball(g, ex + 0.3, -26.6, 1, '#3a1a1a');
+        g.fillStyle = '#6e8a34'; g.beginPath(); g.arc(ex, -27, 2.1, Math.PI, TAU); g.fill();
+      }
+      g.fillStyle = '#3a1a1a'; g.beginPath(); g.arc(8, -21, 3.2, 0.15, Math.PI - 0.15); g.fill();   // gaping mouth
+      limb(g, 9, -18.5, 9.4, -15.5, 1.2, 'rgba(190,230,90,.8)');                       // drool
+      shadedLimb(g, 12, -16, 17, -11, 3, '#7a983a');
+      for (let i = 0; i < 2; i++) {                                                     // flies
+        const a = pose.breathe * 3 + i * 3;
+        ball(g, Math.cos(a) * 14, -38 + Math.sin(a * 1.7) * 3, 0.9, '#1a1a1a');
+      }
     },
   },
 
@@ -421,15 +453,28 @@ shaman: {
   rat: {
     top: -26,
     custom(g, pose) {
-      g.strokeStyle = '#c8a08a'; g.lineWidth = 1.6; g.lineCap = 'round';           // tail
-      g.beginPath(); g.moveTo(-11, -7); g.quadraticCurveTo(-20, -6 + pose.walk, -22, -14); g.stroke();
-      for (const x of [-6, 5]) limb(g, x, -6, x + pose.walk * 0.4, -1, 2.6, '#5a4a3e');
-      g.fillStyle = '#7a6a5a'; g.beginPath(); g.ellipse(-1, -11, 12, 7 + pose.breathe * 0.3, 0, 0, TAU); g.fill();
-      g.strokeStyle = OUTLINE; g.lineWidth = 1.1; g.stroke();
-      polygon(g, [[8, -15], [18, -10], [8, -6]], '#7a6a5a', OUTLINE);               // snout
-      ball(g, 18, -10, 1.4, '#e89a9a');
-      ball(g, 6, -17, 3.2, '#9a8a7a'); ball(g, 6, -17, 1.6, '#e8a8a8');             // ear
-      ball(g, 11, -12.5, 1.3, '#ff3a3a');
+      g.lineCap = 'round';
+      g.strokeStyle = OUTLINE; g.lineWidth = 2.6;                                          // tail
+      const tail = () => { g.beginPath(); g.moveTo(-11, -7); g.quadraticCurveTo(-20, -6 + pose.walk, -22, -14); };
+      tail(); g.stroke(); g.strokeStyle = '#d8a090'; g.lineWidth = 1.7; tail(); g.stroke();
+      for (const [x, y] of [[-14, -6.6], [-17.5, -7.6], [-20.4, -10]]) limb(g, x, y - 0.8, x + 0.4, y + 0.8, 0.6, '#a86a5a');
+      for (const x of [-6, 5]) { shadedLimb(g, x, -6, x + pose.walk * 0.4, -1, 2.6, '#5a4a3e'); ball(g, x + 1 + pose.walk * 0.4, -0.6, 1.3, '#e0a898'); }
+      g.fillStyle = OUTLINE; g.beginPath(); g.ellipse(-1, -11, 12.8, 7.8 + pose.breathe * 0.3, 0, 0, TAU); g.fill();
+      const body = g.createRadialGradient(-4, -15, 1, -1, -11, 12);
+      body.addColorStop(0, '#a89888'); body.addColorStop(0.55, '#7a6a5a'); body.addColorStop(1, '#4e4236');
+      g.fillStyle = body; g.beginPath(); g.ellipse(-1, -11, 12, 7 + pose.breathe * 0.3, 0, 0, TAU); g.fill();
+      g.fillStyle = 'rgba(200,184,168,.55)'; g.beginPath(); g.ellipse(1, -7, 8, 2.6, 0, 0, TAU); g.fill();   // pale belly
+      g.strokeStyle = 'rgba(60,48,38,.6)'; g.lineWidth = 0.8;                               // fur along the back
+      for (let i = 0; i < 9; i++) { const x = -10 + i * 2.2, y = -16.5 + Math.abs(i - 4) * 0.45; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 1.6, y - 1.6); g.stroke(); }
+      const head = g.createLinearGradient(8, -15, 18, -8);
+      head.addColorStop(0, '#8a7a6a'); head.addColorStop(1, '#5a4c40');
+      polygon(g, [[7, -16], [18.5, -10.5], [17, -8.5], [7, -5.5]], head, OUTLINE);           // snout
+      ball(g, 18.4, -10.2, 1.5, '#e89a9a'); ball(g, 18, -10.6, 0.5, '#fff');
+      limb(g, 15.5, -7.8, 15.6, -6.4, 0.9, '#f4efe0');                                       // teeth
+      g.strokeStyle = 'rgba(235,230,220,.6)'; g.lineWidth = 0.4;                             // whiskers
+      for (const d of [-1.5, 0, 1.5]) { g.beginPath(); g.moveTo(16, -9.5); g.lineTo(22, -10 + d * 1.4); g.stroke(); }
+      ball(g, 6, -17, 3.6, OUTLINE); ball(g, 6, -17, 3.2, '#9a8a7a'); ball(g, 6.2, -16.8, 1.7, '#e8a8a8');   // ear
+      ball(g, 11, -12.5, 1.5, '#ff3a3a'); ball(g, 10.6, -12.9, 0.45, '#fff');                // beady eye
     },
   },
 
@@ -466,15 +511,37 @@ shaman: {
     top: -40,
     custom(g, pose) {
       const sway = Math.sin(pose.breathe * 2) * 1.2;
-      for (const s of [-1, 1]) limb(g, s * 5, -10, s * 7 + pose.walk * s * 0.4, -1, 4.5, '#3a6a5a');
-      g.fillStyle = '#4a8a7a'; g.beginPath(); g.ellipse(0, -20, 11, 13, 0.1, 0, TAU); g.fill();
-      g.strokeStyle = OUTLINE; g.lineWidth = 1.2; g.stroke();
-      g.fillStyle = '#7ab8a0'; g.beginPath(); g.ellipse(2, -15, 6, 7, 0, 0, TAU); g.fill();                                // pale belly
-      for (let i = 0; i < 4; i++) polygon(g, [[-9 + i * 3, -31 + i * 1.5], [-6 + i * 3, -38 + i * 1.5 + sway], [-4 + i * 3, -30 + i * 1.5]], '#2a5a4a', OUTLINE);   // fin
-      ball(g, 6, -26, 2, '#e8ff8a'); ball(g, 6.5, -26, 0.9, '#1a1a1a');
-      g.strokeStyle = '#1a3a30'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(3, -21); g.quadraticCurveTo(7, -19, 10, -22); g.stroke();
-      limb(g, 9, -18, 15, -12 + sway, 3.2, '#3a7a6a');                                                                     // grasping arm
-      for (const d of [-2, 0, 2]) limb(g, 15, -12 + sway, 17, -10 + d + sway, 1, '#2a5a4a');
+      for (const s of [-1, 1]) shadedLimb(g, s * 5, -10, s * 7 + pose.walk * s * 0.4, -1, 4.5, '#3a6a5a', s < 0 ? 0.75 : 1);
+      for (const s of [-1, 1]) for (const d of [-1.4, 0, 1.4]) limb(g, s * 7 + pose.walk * s * 0.4, -1, s * 7 + pose.walk * s * 0.4 + 2 + d, 0.4, 0.9, '#1e3a30');   // webbed toes
+      for (let i = 0; i < 5; i++) {                                                          // back fin, a membrane on spines
+        const x = -10 + i * 3, y = -30 + i * 1.6;
+        polygon(g, [[x, y], [x + 1.5, y - 8 + sway], [x + 3.5, y - 6.5 + sway], [x + 3, y + 1]], i % 2 ? '#2a5a4a' : '#326a58', OUTLINE, 0.8);
+        limb(g, x + 0.6, y, x + 1.5, y - 8 + sway, 0.7, '#1e3a30');
+      }
+      g.fillStyle = OUTLINE; g.beginPath(); g.ellipse(0, -20, 11.8, 13.8, 0.1, 0, TAU); g.fill();
+      const body = g.createRadialGradient(-4, -27, 1, 0, -20, 14);
+      body.addColorStop(0, '#7ab8a6'); body.addColorStop(0.5, '#4a8a7a'); body.addColorStop(1, '#244a40');
+      g.fillStyle = body; g.beginPath(); g.ellipse(0, -20, 11, 13, 0.1, 0, TAU); g.fill();
+      g.save(); g.clip();
+      g.strokeStyle = 'rgba(20,50,40,.45)'; g.lineWidth = 0.7;                               // scales
+      for (let row = 0; row < 6; row++) for (let col = 0; col < 5; col++) {
+        const x = -9 + col * 4 + (row % 2) * 2, y = -30 + row * 4;
+        g.beginPath(); g.arc(x, y, 2, 0.2, Math.PI - 0.2); g.stroke();
+      }
+      g.restore();
+      const belly = g.createLinearGradient(2, -22, 2, -8);
+      belly.addColorStop(0, '#a8d8c0'); belly.addColorStop(1, '#6aa890');
+      g.fillStyle = belly; g.beginPath(); g.ellipse(2, -15, 6, 7, 0, 0, TAU); g.fill();
+      g.strokeStyle = 'rgba(40,90,70,.5)'; g.lineWidth = 0.7;
+      for (let i = 0; i < 4; i++) { g.beginPath(); g.moveTo(-3, -19 + i * 3); g.lineTo(7, -19 + i * 3); g.stroke(); }
+      g.strokeStyle = 'rgba(255,255,255,.4)'; g.lineWidth = 1; g.lineCap = 'round';          // wet sheen
+      g.beginPath(); g.arc(-2, -22, 8, Math.PI * 1.1, Math.PI * 1.45); g.stroke();
+      softGlow(g, 6, -26, 5, 'rgba(232,255,138,.5)');
+      ball(g, 6, -26, 2.2, '#e8ff8a'); g.fillStyle = '#1a1a1a'; g.beginPath(); g.ellipse(6.4, -26, 0.6, 1.8, 0, 0, TAU); g.fill();   // slit pupil
+      g.fillStyle = '#1a3a30'; g.beginPath(); g.moveTo(2.5, -21.5); g.quadraticCurveTo(7, -18.5, 10.5, -22); g.quadraticCurveTo(7, -20, 2.5, -21.5); g.fill();
+      for (const x of [4.5, 6.5, 8.5]) polygon(g, [[x - 0.6, -20.6], [x + 0.6, -20.6], [x, -19]], '#f0f0e0');   // needle teeth
+      shadedLimb(g, 9, -18, 15, -12 + sway, 3.2, '#3a7a6a');                                 // grasping arm
+      for (const d of [-2, 0, 2]) limb(g, 15, -12 + sway, 17.5, -10 + d + sway, 1, '#1e3a30');
     },
   },
 
@@ -494,14 +561,39 @@ shaman: {
   bat: {
     top: -40,
     custom(g, pose) {
-      const flap = Math.sin(pose.breathe * 4) * 6, y = -24 + pose.breathe;                                               // hovers above the floor
-      for (const s of [-1, 1]) polygon(g, [[0, y - 2], [s * 10, y - 10 - flap], [s * 17, y - 4 - flap], [s * 13, y + 1], [s * 8, y - 1], [s * 4, y + 3]], '#4a2a3a', OUTLINE);
-      g.fillStyle = '#5a3a4a'; g.beginPath(); g.ellipse(0, y, 5, 6, 0, 0, TAU); g.fill();
-      g.strokeStyle = OUTLINE; g.lineWidth = 1; g.stroke();
-      polygon(g, [[-3, y - 5], [-4, y - 11], [-0.5, y - 6]], '#5a3a4a');                                                // ears
-      polygon(g, [[3, y - 5], [4, y - 11], [0.5, y - 6]], '#5a3a4a');
-      ball(g, 1, y - 2, 1.1, '#ff3a3a'); ball(g, 3.6, y - 2, 1.1, '#ff3a3a');
-      limb(g, 1.5, y + 2, 1.5, y + 4, 0.9, '#f0f0e0'); limb(g, 3.2, y + 2, 3.2, y + 4, 0.9, '#f0f0e0');              // fangs
+      const flap = Math.sin(pose.breathe * 4) * 6, y = -24 + pose.breathe;                   // hovers above the floor
+      for (const s of [-1, 1]) {
+        const wrist = [s * 9, y - 10 - flap], tips = [[s * 17, y - 5 - flap], [s * 14, y + 1], [s * 8, y], [s * 4, y + 3]];
+        g.beginPath(); g.moveTo(0, y - 2); g.lineTo(...wrist); g.lineTo(...tips[0]);
+        for (let i = 1; i < tips.length; i++) {                                               // scalloped trailing edge
+          const [px, py] = tips[i - 1], [qx, qy] = tips[i];
+          g.quadraticCurveTo((px + qx) / 2 - s * 0.5, (py + qy) / 2 - 2.5, qx, qy);
+        }
+        g.closePath();
+        const wing = g.createLinearGradient(0, y - 12, s * 16, y + 2);
+        wing.addColorStop(0, s < 0 ? '#3a2230' : '#5a3446'); wing.addColorStop(1, s < 0 ? '#22141c' : '#3a2230');
+        g.fillStyle = wing; g.fill(); g.strokeStyle = OUTLINE; g.lineWidth = 0.9; g.stroke();
+        for (const t of tips.slice(0, 3)) limb(g, ...wrist, ...t, 0.7, '#7a5a6a');          // finger bones
+        limb(g, 0, y - 2, ...wrist, 1.4, '#6a4a5a');
+        ball(g, ...wrist, 0.9, '#b8a0a8');                                                     // claw
+      }
+      g.fillStyle = OUTLINE; g.beginPath(); g.ellipse(0, y, 5.8, 6.8, 0, 0, TAU); g.fill();
+      const body = g.createRadialGradient(-1.5, y - 3, 0.5, 0, y, 6.5);
+      body.addColorStop(0, '#8a6a7a'); body.addColorStop(0.6, '#5a3a4a'); body.addColorStop(1, '#2e1e26');
+      g.fillStyle = body; g.beginPath(); g.ellipse(0, y, 5, 6, 0, 0, TAU); g.fill();
+      g.strokeStyle = 'rgba(30,18,24,.5)'; g.lineWidth = 0.6;                                 // fur
+      for (const [fx, fy] of [[-3, 1], [-1, 3], [1.5, 2], [3, -1], [-3.5, -2]]) { g.beginPath(); g.moveTo(fx, y + fy); g.lineTo(fx - 0.6, y + fy + 1.4); g.stroke(); }
+      for (const s of [-1, 1]) {                                                              // ears
+        polygon(g, [[s * 3, y - 5], [s * 4.4, y - 12], [s * 0.5, y - 6]], '#5a3a4a', OUTLINE, 0.7);
+        polygon(g, [[s * 2.8, y - 6], [s * 3.8, y - 10], [s * 1.2, y - 6.4]], '#c88898');
+      }
+      softGlow(g, 2.3, y - 2, 4, 'rgba(255,60,60,.5)');
+      ball(g, 1, y - 2, 1.2, '#ff3a3a'); ball(g, 3.6, y - 2, 1.2, '#ff3a3a');
+      ball(g, 0.7, y - 2.4, 0.35, '#fff'); ball(g, 3.3, y - 2.4, 0.35, '#fff');
+      ball(g, 2.3, y + 0.4, 0.8, '#c88898');                                                  // snout
+      polygon(g, [[1.2, y + 1.8], [2, y + 1.8], [1.6, y + 4.2]], '#f6f2e6');                  // fangs
+      polygon(g, [[2.8, y + 1.8], [3.6, y + 1.8], [3.2, y + 4.2]], '#f6f2e6');
+      for (const s of [-1, 1]) limb(g, s * 1.6, y + 5.5, s * 2, y + 7.5, 0.8, '#2e1e26');    // tucked feet
     },
   },
 
@@ -541,17 +633,40 @@ shaman: {
   golem: {
     top: -54,
     custom(g, pose) {
-      for (const s of [-1, 1]) { const x = s * 6 + pose.walk * s * 0.4; polygon(g, [[x - 4, -14], [x + 4, -14], [x + 5, 0], [x - 5, 0]], '#4a3430', OUTLINE); }
+      const glow = 0.75 + 0.25 * Math.sin(pose.breathe * 3);
+      const rock = (pts, light = 0.15, dark = 0.6, base = '#5a3a30') => {                    // a slab of stone lit from the upper left
+        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+        const grad = g.createLinearGradient(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+        grad.addColorStop(0, lightHex(base, light)); grad.addColorStop(0.5, base); grad.addColorStop(1, shadeHex(base, dark));
+        polygon(g, pts, grad, OUTLINE, 1.3);
+      };
+      for (const s of [-1, 1]) {
+        const x = s * 6 + pose.walk * s * 0.4;
+        rock([[x - 4.5, -15], [x + 4, -15], [x + 5.5, 0], [x - 5.5, 0]], 0.1, 0.55, s < 0 ? '#3e2a24' : '#4a3430');
+        limb(g, x - 3, -7, x + 3, -8, 0.8, 'rgba(0,0,0,.35)');
+      }
       g.save(); g.translate(0, pose.breathe);
-      softGlow(g, 0, -24, 16, 'rgba(255,120,40,.35)');
-      polygon(g, [[-13, -36], [12, -38], [15, -14], [-12, -12]], '#5a3a30', OUTLINE, 1.4);                              // rocky trunk
-      g.strokeStyle = '#ff8a30'; g.lineWidth = 1.6; g.lineCap = 'round';                                                  // glowing seams
-      g.beginPath(); g.moveTo(-8, -32); g.lineTo(-3, -25); g.lineTo(-7, -17); g.moveTo(6, -34); g.lineTo(2, -26); g.lineTo(8, -18); g.moveTo(-3, -25); g.lineTo(2, -26); g.stroke();
-      polygon(g, [[-5, -46], [7, -46], [9, -37], [-6, -37]], '#4a3430', OUTLINE);                                         // head
-      ball(g, 1.5, -42, 1.4, '#ffd35a'); ball(g, 5.5, -42, 1.4, '#ffd35a');
-      polygon(g, [[-18, -34], [-12, -36], [-13, -16], [-19, -18]], '#4a3430', OUTLINE);                                  // far fist
-      polygon(g, [[13, -36], [19, -32], [21, -14], [14, -14]], '#5a3a30', OUTLINE);                                      // near fist
-      ball(g, 17, -18, 2, '#ff8a30');
+      softGlow(g, 0, -24, 18, `rgba(255,120,40,${0.35 * glow})`);
+      rock([[-18, -35], [-12, -37], [-13, -15], [-19.5, -17]], 0.05, 0.5, '#3e2a24');      // far fist
+      rock([[-13, -36], [-2, -39], [12, -38], [15, -14], [3, -11], [-12, -12]], 0.18, 0.55);  // trunk
+      g.fillStyle = 'rgba(255,255,255,.08)'; polygon(g, [[-12, -35], [-2, -38], [-3, -30], [-11, -28]], 'rgba(255,255,255,.08)');
+      for (const [x, y, r] of [[-8, -20, 1.2], [6, -14, 1], [9, -30, 0.9], [-5, -34, 0.8], [11, -22, 1.1]]) {   // chips and pits
+        ball(g, x, y, r, 'rgba(0,0,0,.3)'); ball(g, x - r * 0.3, y - r * 0.3, r * 0.45, 'rgba(255,220,200,.12)');
+      }
+      g.strokeStyle = `rgba(255,${150 + 60 * glow | 0},60,${glow})`; g.lineWidth = 3.2; g.lineCap = 'round'; g.lineJoin = 'round';
+      const seams = () => { g.beginPath(); g.moveTo(-8, -32); g.lineTo(-3, -25); g.lineTo(-7, -17); g.moveTo(6, -34); g.lineTo(2, -26); g.lineTo(8, -18); g.moveTo(-3, -25); g.lineTo(2, -26); g.stroke(); };
+      g.globalAlpha *= 0.35; seams(); g.globalAlpha /= 0.35;                                 // the seams' glow
+      g.lineWidth = 1.5; g.strokeStyle = '#ffb040'; seams();
+      g.lineWidth = 0.6; g.strokeStyle = '#fff0a0'; seams();
+      ball(g, 0, -25.5, 2.4 * glow, '#ffd35a');                                              // molten heart
+      rock([[-5, -47], [7, -47], [9.5, -37], [-6, -37]], 0.22, 0.55, '#4a3430');             // head
+      polygon(g, [[-5.5, -44], [9, -44.5], [9.3, -42], [-5, -41.5]], '#2e201c');              // brow ridge
+      for (const ex of [1.5, 5.8]) { softGlow(g, ex, -40, 4, `rgba(255,200,80,${0.6 * glow})`); ball(g, ex, -40, 1.3, '#ffe07a'); }
+      limb(g, 0, -38.2, 6.5, -38.4, 0.9, `rgba(255,140,40,${glow})`);                         // a glowing mouth crack
+      rock([[13, -36], [19.5, -32], [21.5, -14], [14, -13.5]], 0.15, 0.5);                     // near fist
+      for (const y of [-19, -16]) limb(g, 15, y, 20.5, y + 0.4, 0.7, 'rgba(0,0,0,.35)');      // knuckles
+      softGlow(g, 17, -18, 4, `rgba(255,140,40,${0.7 * glow})`); ball(g, 17, -18, 1.6, '#ff9a30');
+      if (Math.sin(pose.breathe * 2) > 0) ball(g, 18.5, -11 + (pose.breathe % 1) * 4, 0.9, '#ff8a30');   // a molten drip
       g.restore();
     },
   },
@@ -619,22 +734,86 @@ shaman: {
   },
 };
 
-/** Spiders: eight legs, a bulbous abdomen and red eyes; the queen wears a crown. */
+/** Spiders: eight jointed legs, a hairy bulbous abdomen, a cluster of eyes and fangs; the queen wears a crown. */
 function drawSpider(g, pose, abdomenColor, headColor, queen) {
   g.save(); g.scale(1.35, 1.35);
-  g.strokeStyle = '#6a4a78'; g.lineWidth = queen ? 2.6 : 2.2; g.lineCap = 'round'; g.lineJoin = 'round';
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  const legW = queen ? 2.6 : 2.2;
   for (const side of [-1, 1]) for (let i = 0; i < 4; i++) {
     const lift = (i % 2 ? pose.walk : -pose.walk) * 0.5;
-    g.beginPath(); g.moveTo(side * 2 + 2, -10); g.lineTo(side * (9 + i * 1.6) + 2, -17 + i * 2.6 + lift); g.lineTo(side * (12 + i * 2.2) + 2, 0); g.stroke();
+    const hip = [side * 2 + 2, -10], knee = [side * (9 + i * 1.6) + 2, -17 + i * 2.6 + lift], foot = [side * (12 + i * 2.2) + 2, 0];
+    const dim = side < 0 ? 0.7 : 1, color = dim < 1 ? shadeHex('#6a4a78', 0.7) : '#6a4a78';
+    for (const [a, b] of [[hip, knee], [knee, foot]]) { limb(g, ...a, ...b, legW + 1.2, OUTLINE); limb(g, ...a, ...b, legW, color); }
+    limb(g, knee[0] - 0.4, knee[1] - 0.5, (knee[0] + hip[0]) / 2, (knee[1] + hip[1]) / 2 - 0.5, 0.6, `rgba(220,190,240,${0.35 * dim})`);   // shine on the thigh
+    ball(g, ...knee, legW * 0.55, shadeHex('#6a4a78', 0.6 * dim));                                // joint
+    g.strokeStyle = `rgba(30,15,40,${0.5 * dim})`; g.lineWidth = 0.4;                             // bristles
+    for (const t of [0.35, 0.6]) {
+      const x = knee[0] + (foot[0] - knee[0]) * t, y = knee[1] + (foot[1] - knee[1]) * t;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + side * 1.4, y - 1); g.stroke();
+    }
   }
-  g.fillStyle = abdomenColor; g.beginPath(); g.ellipse(-6, -13, 9.5, 7.5, -0.2, 0, TAU); g.fill();
-  g.strokeStyle = OUTLINE; g.lineWidth = 1.2; g.stroke();
-  polygon(g, [[-8, -17], [-4, -17], [-6, -13], [-4, -9], [-8, -9], [-6, -13]], queen ? '#ffd35a' : '#c03a3a');
-  g.fillStyle = headColor; g.beginPath(); g.ellipse(5, -11, 5.6, 4.6, 0, 0, TAU); g.fill(); g.stroke();
-  for (const [x, y] of [[7, -13], [9, -11.5], [6.5, -10.5]]) ball(g, x, y, 1, '#ff3a3a');
-  limb(g, 9, -8, 10, -5, 1.4, '#e8e4d0');
-  if (queen) for (const x of [1, 4, 7]) polygon(g, [[x - 1.5, -15], [x + 1.5, -15], [x, -20]], '#e0b33c');
+  // Abdomen.
+  g.fillStyle = OUTLINE; g.beginPath(); g.ellipse(-6, -13, 10.2, 8.2, -0.2, 0, TAU); g.fill();
+  const abd = g.createRadialGradient(-9, -17, 1, -6, -13, 10);
+  abd.addColorStop(0, lightHex(abdomenColor, 0.3)); abd.addColorStop(0.55, abdomenColor); abd.addColorStop(1, shadeHex(abdomenColor, 0.5));
+  g.fillStyle = abd; g.beginPath(); g.ellipse(-6, -13, 9.5, 7.5, -0.2, 0, TAU); g.fill();
+  g.strokeStyle = shadeHex(abdomenColor, 0.45); g.lineWidth = 0.5;                                 // hairs round the edge
+  for (let a = 0.4; a < TAU; a += 0.45) {
+    const x = -6 + Math.cos(a) * 9.3, y = -13 + Math.sin(a) * 7.3;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * 1.4, y + Math.sin(a) * 1.4); g.stroke();
+  }
+  polygon(g, [[-8, -17], [-4, -17], [-6, -13], [-4, -9], [-8, -9], [-6, -13]], queen ? '#ffd35a' : '#c03a3a');   // hourglass
+  if (queen) for (const [x, y] of [[-11, -14], [-1.5, -14], [-9, -9.5], [-3, -18.5]]) ball(g, x, y, 0.9, '#ffd35a');
+  g.fillStyle = 'rgba(255,255,255,.22)'; g.beginPath(); g.ellipse(-9, -17.5, 3.4, 1.6, -0.5, 0, TAU); g.fill();   // gloss
+  // Head.
+  g.fillStyle = OUTLINE; g.beginPath(); g.ellipse(5, -11, 6.2, 5.2, 0, 0, TAU); g.fill();
+  const hd = g.createRadialGradient(3.5, -13, 0.5, 5, -11, 6);
+  hd.addColorStop(0, lightHex(headColor, 0.3)); hd.addColorStop(1, shadeHex(headColor, 0.6));
+  g.fillStyle = hd; g.beginPath(); g.ellipse(5, -11, 5.6, 4.6, 0, 0, TAU); g.fill();
+  for (const [x, y, r] of [[7, -13, 1.1], [9, -11.5, 1.1], [6.5, -10.5, 0.9], [5, -13.6, 0.7], [8.4, -14, 0.7]]) {   // eye cluster
+    ball(g, x, y, r, '#ff3a3a'); ball(g, x - r * 0.35, y - r * 0.35, r * 0.35, '#fff');
+  }
+  for (const d of [0, 2]) {                                                                          // fangs
+    limb(g, 8.5 + d * 0.4, -8.2, 9 + d * 0.5, -5.4, 1.6, shadeHex(headColor, 0.5));
+    limb(g, 9 + d * 0.5, -5.4, 8.2 + d * 0.5, -4, 1, '#e8e4d0');
+  }
+  if (queen) {                                                                                       // crown
+    for (const x of [1, 4, 7]) polygon(g, [[x - 1.5, -15], [x + 1.5, -15], [x, -20.5]], '#e0b33c', OUTLINE, 0.6);
+    limb(g, -0.5, -15, 8.5, -15, 1.4, '#e0b33c');
+    ball(g, 4, -16.6, 0.9, '#5ad8ff'); ball(g, 3.7, -16.9, 0.3, '#fff');
+  }
   g.restore();
+}
+
+/** Mix a #rrggbb colour toward white by `amount` (0..1). */
+function lightHex(hex, amount) {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = s => Math.round(((n >> s) & 255) + (255 - ((n >> s) & 255)) * amount);
+  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+}
+
+/**
+ * A rounded limb with some volume: a dark outline, the colour, and a lit edge toward the light
+ * (which comes from the upper left, in front of a figure facing right). `dim` darkens far limbs.
+ */
+function shadedLimb(g, x1, y1, x2, y2, width, color, dim = 1) {
+  limb(g, x1, y1, x2, y2, width + 1.4, OUTLINE);
+  limb(g, x1, y1, x2, y2, width, dim === 1 ? color : shadeHex(color, dim));
+  const len = Math.hypot(x2 - x1, y2 - y1) || 1, nx = -(y2 - y1) / len, ny = (x2 - x1) / len;
+  const side = nx > 0 ? -1 : 1, off = width * 0.24 * side;                 // the side facing up-left
+  const alpha = g.globalAlpha;
+  g.globalAlpha = alpha * 0.55 * dim;
+  limb(g, x1 + nx * off, y1 + ny * off, x2 + nx * off, y2 + ny * off, Math.max(0.6, width * 0.3), lightHex(color, 0.35));
+  g.globalAlpha = alpha;
+}
+
+/** A hand: a ball with a little shading. */
+function drawHand(g, x, y, r, skin, dim = 1) {
+  ball(g, x, y, r + 0.6, OUTLINE);
+  const grad = g.createRadialGradient(x - r * 0.35, y - r * 0.35, 0.2, x, y, r);
+  grad.addColorStop(0, dim === 1 ? lightHex(skin, 0.2) : shadeHex(skin, dim));
+  grad.addColorStop(1, shadeHex(skin, 0.8 * dim));
+  ball(g, x, y, r, grad);
 }
 
 /** pose: { walk: leg swing in px, breathe: px, swing: 0..1 attack arm swing } */
@@ -643,6 +822,9 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
   const build = look.build || 1;
   const shoulderX = 7 * build;
   const limbW = look.limbWidth || 4.5;
+  const bony = limbW < 3;                                                    // skeletons: thin bones, no volume
+  const arm = (x1, y1, x2, y2, w, color, dim) => (bony ? limb(g, x1, y1, x2, y2, w, dim === 1 ? color : shadeHex(color, dim)) : shadedLimb(g, x1, y1, x2, y2, w, color, dim));
+  const hand = (x, y, r, dim) => (bony ? ball(g, x, y, r, dim === 1 ? look.skin : shadeHex(look.skin, dim)) : drawHand(g, x, y, r, look.skin, dim));
 
   look.back?.(g);
 
@@ -651,10 +833,13 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
     const x = side * 3.4 * build + (look.robe ? 0 : pose.walk * side);
     const far = side < 0;
     if (look.robe) { ball(g, x + 1.5, -1.2, 2.6, far ? '#2a1a10' : '#3a2416'); continue; }
-    limb(g, x, -14, x + pose.walk * side * 0.4, -3, (limbW + 0.5) * build, far ? shadeHex(look.legs, 0.72) : look.legs);
+    arm(x, -14, x + pose.walk * side * 0.4, -3, (limbW + 0.5) * build, look.legs, far ? 0.72 : 1);
     if (look.boots) {
       roundRectPath(g, x - 3 * build, -4.6, 7 * build, 4.6, 1.8);
       g.fillStyle = far ? shadeHex(look.boots, 0.72) : look.boots; g.fill();
+      g.strokeStyle = OUTLINE; g.lineWidth = 0.9; g.stroke();
+      limb(g, x - 2 * build, -4, x + 2.6 * build, -4, 0.9, lightHex(look.boots, far ? 0.1 : 0.25));   // cuff
+      ball(g, x + 2.4 * build, -2.6, 0.9, `rgba(255,255,255,${far ? 0.08 : 0.18})`);                  // toe shine
     } else {
       ball(g, x + 1.2, -1.6, 2.4 * build, far ? shadeHex(look.skin, 0.75) : look.skin);
     }
@@ -665,29 +850,65 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
 
   // Far arm.
   const farHand = [-shoulderX - 1, FIGURE.shoulderY + FIGURE.handDrop];
-  limb(g, -shoulderX, FIGURE.shoulderY, ...farHand, limbW * build, shadeHex(look.sleeve, 0.72));
-  ball(g, ...farHand, 2.3 * build, shadeHex(look.skin, 0.8));
+  arm(-shoulderX, FIGURE.shoulderY, ...farHand, limbW * build, look.sleeve, 0.72);
+  hand(...farHand, 2.3 * build, 0.8);
   if (look.offhand) { g.save(); g.translate(...farHand); look.offhand(g); g.restore(); }
 
-  // Body.
+  // Body, lit from the front-left and darker toward the back and the hem.
   if (look.robe) {
-    polygon(g, [[-shoulderX, -29], [shoulderX, -29], [10, -2], [-10, -2]], look.tunic, OUTLINE, 1.2);
+    const grad = g.createLinearGradient(-10, -29, 10, -2);
+    grad.addColorStop(0, lightHex(look.tunic, 0.18)); grad.addColorStop(0.45, look.tunic); grad.addColorStop(1, shadeHex(look.tunic, 0.6));
+    polygon(g, [[-shoulderX, -29], [shoulderX, -29], [10, -2], [-10, -2]], grad, OUTLINE, 1.2);
+    g.strokeStyle = shadeHex(look.tunic, 0.62); g.lineWidth = 0.9; g.lineCap = 'round';             // folds
+    g.beginPath(); g.moveTo(-3, -16); g.quadraticCurveTo(-4.5, -9, -5.5, -3); g.moveTo(4, -15); g.quadraticCurveTo(5, -9, 6.5, -3); g.stroke();
+    g.strokeStyle = 'rgba(255,255,255,.12)'; g.beginPath(); g.moveTo(-1, -14); g.quadraticCurveTo(-1.5, -8, -2, -3); g.stroke();
   } else if (look.tunic) {
     roundRectPath(g, -shoulderX, -29.5, shoulderX * 2, 17, 4.5);
-    g.fillStyle = look.tunic; g.fill(); g.strokeStyle = OUTLINE; g.lineWidth = 1.2; g.stroke();
+    const grad = g.createLinearGradient(-shoulderX, -29.5, shoulderX, -12.5);
+    grad.addColorStop(0, lightHex(look.tunic, 0.2)); grad.addColorStop(0.5, look.tunic); grad.addColorStop(1, shadeHex(look.tunic, 0.68));
+    g.fillStyle = grad; g.fill(); g.strokeStyle = OUTLINE; g.lineWidth = 1.2; g.stroke();
+    g.save(); g.clip();
+    g.fillStyle = 'rgba(0,0,0,.14)'; g.fillRect(-shoulderX, -16, shoulderX * 2, 4);                // hem shade
+    g.strokeStyle = 'rgba(0,0,0,.16)'; g.lineWidth = 0.8;                                         // a crease
+    g.beginPath(); g.moveTo(2 * build, -27); g.quadraticCurveTo(3 * build, -21, 1.5 * build, -14); g.stroke();
+    g.restore();
   }
   look.torso?.(g);
 
-  // Head.
-  limb(g, 0.5, -31, 0.5, -28, 4, shadeHex(look.skin, 0.85));
-  ball(g, FIGURE.headX, FIGURE.headY, FIGURE.headR, look.skin);
-  g.strokeStyle = OUTLINE; g.lineWidth = 1.2; g.stroke();
-  g.fillStyle = 'rgba(255,255,255,.18)'; g.beginPath(); g.ellipse(-1.5, -40.5, 3.6, 2.2, -0.5, 0, TAU); g.fill();
+  // Neck, with the head's shadow falling on the chest.
+  if (look.tunic || look.robe) { g.fillStyle = 'rgba(0,0,0,.2)'; g.beginPath(); g.ellipse(1.2, -28.6, 4.6, 1.7, 0, 0, TAU); g.fill(); }
+  limb(g, 0.5, -31, 0.5, -28, 4, shadeHex(look.skin, 0.8));
+
+  // Head: shaded like a ball, with an ear, a nose and proper eyes unless the look draws its own face.
+  const { headX: hx, headY: hy, headR: hr } = FIGURE;
+  ball(g, hx, hy, hr + 0.7, OUTLINE);
+  const head = g.createRadialGradient(hx - 2.6, hy - 3, 0.5, hx, hy, hr);
+  head.addColorStop(0, lightHex(look.skin, 0.22)); head.addColorStop(0.55, look.skin); head.addColorStop(1, shadeHex(look.skin, 0.74));
+  ball(g, hx, hy, hr, head);
+  if (!look.face && !bony) {
+    ball(g, hx - 2.6, hy + 0.6, 1.9, shadeHex(look.skin, 0.82));                                    // ear
+    ball(g, hx - 2.4, hy + 0.6, 0.9, shadeHex(look.skin, 0.62));
+    ball(g, hx + 7.4, hy + 1.8, 1.25, shadeHex(look.skin, 0.86));                                   // nose
+    ball(g, 2.8, -33.6, 1.1, 'rgba(230,90,90,.18)');                                                // cheek
+    limb(g, 4.6, -32.6, 7, -32.8, 0.8, shadeHex(look.skin, 0.55));                                  // mouth
+  }
   if (look.face) look.face(g);
   else {
-    const size = look.eyeSize || 1.15, color = look.eyes || '#20140c';
-    ball(g, 3.2, -37.5, size, color); ball(g, 6.6, -37.5, size, color);
+    const size = look.eyeSize || 1.15, color = look.eyes;
+    for (const ex of [3.2, 6.6]) {
+      if (color) {                                                                                  // monsters: glowing eyes
+        if (color.length === 7) ball(g, ex, -37.5, size + 1, `${color}44`);
+        ball(g, ex, -37.5, size, color);
+      } else {
+        g.fillStyle = '#f6f2ea'; g.beginPath(); g.ellipse(ex, -37.5, size * 0.95, size * 1.15, 0, 0, TAU); g.fill();
+        ball(g, ex + 0.3, -37.4, size * 0.72, '#2a1a10');
+      }
+      ball(g, ex - 0.35, -37.9, Math.max(0.3, size * 0.28), 'rgba(255,255,255,.9)');               // catch-light
+    }
+    limb(g, 2, -39.4, 4.4, -39.9, 0.8, 'rgba(40,24,14,.55)');                                       // brows
+    limb(g, 5.6, -39.9, 8, -40.2, 0.8, 'rgba(40,24,14,.55)');
   }
+  g.fillStyle = 'rgba(255,255,255,.16)'; g.beginPath(); g.ellipse(-1.6, -40.8, 3.4, 2, -0.5, 0, TAU); g.fill();  // shine
   look.hat?.(g);
   look.front?.(g);
 
@@ -695,10 +916,10 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
   g.save();
   g.translate(shoulderX, FIGURE.shoulderY);
   g.rotate(-pose.swing * 1.1);
-  limb(g, 0, 0, 1, FIGURE.handDrop, limbW * build, look.sleeve);
+  arm(0, 0, 1, FIGURE.handDrop, limbW * build, look.sleeve, 1);
   g.translate(1, FIGURE.handDrop);
   look.weapon?.(g);
-  ball(g, 0, 0, 2.3 * build, look.skin);
+  hand(0, 0, 2.3 * build, 1);
   g.restore();
 
   g.restore();
