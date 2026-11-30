@@ -872,21 +872,30 @@ function makeSprite(width, height, paint, minLevel = 0) {
   return { levels, aspect: width / height, height: height / SPRITE_PX_PER_CELL };
 }
 
-function paintEnemyGroup(g, w, h, group) {
-  const shown = group.boss ? [group.bossType || 'ogre', ...group.enemies.slice(0, 2)] : group.enemies.slice(0, 3);
-  const slots = group.boss ? [[0.5, -1], [0.17, 1], [0.83, -1]]
-    : shown.length === 1 ? [[0.5, -1]]
-    : shown.length === 2 ? [[0.33, 1], [0.67, -1]]
-    : [[0.18, 1], [0.5, -1], [0.82, -1]];
-  // Draw the sides first so the middle figure stands in front.
-  const order = shown.map((_, i) => i).sort((a, b) => Math.abs(slots[b][0] - 0.5) - Math.abs(slots[a][0] - 0.5));
-  for (const i of order) {
-    const type = shown[i], size = 1.67 * (UNIT_TYPES[type].size || 1);
+/** How far (in cells) the front and back ranks of a group stand from the middle of their tile. */
+const RANK_OFFSET = 0.22;
+
+/**
+ * A group on the map stands in a 2×2 block: at most two side by side in the front rank and two
+ * behind them. A boss stands alone in front with its escort behind. Returns [back rank, front rank].
+ */
+function groupRanks(group) {
+  if (group.boss) return [group.enemies.slice(0, 2), [group.bossType || 'ogre']];
+  const shown = group.enemies.slice(0, 4);
+  return [shown.slice(2, 4), shown.slice(0, 2)];
+}
+
+/** One rank of a group. The back rank stands a little wider so it shows past the front rank. */
+function paintEnemyRank(g, w, h, types, back) {
+  // Both ranks fit inside one tile (a corridor is one tile wide): the sprite is 220 px, about 1.6 tiles.
+  const slots = types.length === 1 ? [[0.5, -1]] : back ? [[0.27, 1], [0.73, -1]] : [[0.4, 1], [0.6, -1]];
+  types.forEach((type, i) => {
+    const size = 1.67 * (UNIT_TYPES[type].size || 1);
     const x = slots[i][0] * w, facing = slots[i][1];
     g.fillStyle = 'rgba(0,0,0,.35)';
     g.beginPath(); g.ellipse(x, h - 4, 13 * size, 4 * size, 0, 0, TAU); g.fill();
     g.save(); g.translate(x, h - 4); g.scale(size * facing, size); drawFigure(g, LOOKS[type]); g.restore();
-  }
+  });
 }
 
 function softGlow(g, x, y, radius, color) {
@@ -1103,8 +1112,14 @@ function spriteFor(entity) {
   if (entity.kind === 'key') return (entity.sprite = S['key:' + entity.color] || (S['key:' + entity.color] = makeSprite(80, 60, (g, w, h) => paintColoredKey(g, w, h, KEY_COLORS[entity.color].color), 4)));
   if (entity.kind === 'lever') return (entity.sprite = entity.pulled ? S.leverPulled : S.lever);
   if (S[entity.kind]) return (entity.sprite = S[entity.kind]);
-  const [w, h] = entity.boss ? [240, 150] : [220, 120];
-  return (entity.sprite = makeSprite(w, h, (g) => paintEnemyGroup(g, w, h, entity)));
+  // A group of monsters: one sprite per rank, drawn at its own depth (see drawRaySprites).
+  const [backTypes, frontTypes] = groupRanks(entity);
+  const rank = (types, back) => {
+    if (!types.length) return null;
+    const [w, h] = entity.boss && !back ? [240, 150] : [220, 120];
+    return makeSprite(w, h, g => paintEnemyRank(g, w, h, types, back));
+  };
+  return (entity.sprite = { ranks: [rank(backTypes, true), rank(frontTypes, false)] });
 }
 
 function initRaycaster() {
@@ -1269,16 +1284,21 @@ function drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now) {
   const visible = [];
   for (const entity of [...dungeon.entities, ...dungeon.pillars]) {
     if (entity.hidden) continue;
-    const sx = entity.rx + 0.5 - pose.x, sy = entity.ry + 0.5 - pose.y;
-    if (sx * sx + sy * sy > 200) continue;
-    const depth = invDet * (-planeY * sx + planeX * sy);
-    if (depth < 0.2) continue;
-    visible.push({ entity, depth, across: invDet * (dirY * sx - dirX * sy) });
+    const cx = entity.rx + 0.5 - pose.x, cy = entity.ry + 0.5 - pose.y;
+    if (cx * cx + cy * cy > 200) continue;
+    const sprite = spriteFor(entity);
+    // A group stands in two ranks: the back one a little beyond the tile's middle, the front one a little before it.
+    const parts = sprite.ranks ? sprite.ranks.map((s, i) => [s, i === 0 ? RANK_OFFSET : -RANK_OFFSET]).filter(([s]) => s) : [[sprite, 0]];
+    for (const [part, shift] of parts) {
+      const sx = cx + dirX * shift, sy = cy + dirY * shift;
+      const depth = invDet * (-planeY * sx + planeX * sy);
+      if (depth < 0.2) continue;
+      visible.push({ entity, sprite: part, depth, across: invDet * (dirY * sx - dirX * sy) });
+    }
   }
   visible.sort((a, b) => b.depth - a.depth);                        // far to near (stable: stairs before boss)
 
-  for (const { entity, depth, across } of visible) {
-    const sprite = spriteFor(entity);
+  for (const { entity, sprite, depth, across } of visible) {
     const screenX = (w / 2) * (1 + across / depth), cellH = h / depth;
     const sh = cellH * sprite.height, sw = sh * sprite.aspect;
     const bob = entity.kind === 'enemies' ? Math.sin(now / 300 + entity.x * 2) * cellH * 0.012 : 0;
