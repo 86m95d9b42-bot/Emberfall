@@ -25,19 +25,19 @@ const MOVE_OFFSET = { forward: 0, strafeRight: 1, back: 2, strafeLeft: 3 };
  */
 const THEMES = [
   { id: 'cellars', name: 'The Cellars', wall: 'brick', wallColor: [112, 100, 122], floor: 'flagstone', floorColor: [74, 68, 80], ceiling: 'beams',
-    light: [1, 0.86, 0.7], moss: 0.1, natives: ['goblin', 'archer', 'rat'], pack: ['rat', 'rat', 'rat', 'rat'], hazard: null,
+    light: [1, 0.86, 0.7], moss: 0.1, natives: ['goblin', 'archer', 'rat', 'bat'], pack: ['rat', 'rat', 'rat', 'rat'], hazard: null,
     battle: { floor: [46, 43, 58], wall: [61, 53, 73], wallTop: ['#7d718c', '#5a4f68'] } },
   { id: 'caves', name: 'Goblin Caves', wall: 'rock', wallColor: [118, 96, 74], floor: 'dirt', floorColor: [92, 74, 56], ceiling: 'rock',
-    light: [1, 0.84, 0.64], moss: 0.15, natives: ['goblin', 'spider', 'shaman', 'sapper'], pack: ['sapper', 'goblin', 'goblin'], hazard: 'rubble',
+    light: [1, 0.84, 0.64], moss: 0.15, natives: ['goblin', 'spider', 'shaman', 'sapper', 'troll'], pack: ['sapper', 'goblin', 'goblin'], hazard: 'rubble',
     battle: { floor: [64, 53, 42], wall: [52, 40, 32], wallTop: ['#4e3e30', '#382c22'] } },
   { id: 'crypt', name: 'The Old Crypt', wall: 'brick', wallColor: [150, 146, 136], floor: 'flagstone', floorColor: [96, 94, 90], ceiling: 'rock',
-    light: [0.82, 0.9, 1], moss: -0.06, natives: ['archer', 'ghost', 'gravehook'], pack: ['gravehook', 'archer', 'ghost'], hazard: 'pits',
+    light: [0.82, 0.9, 1], moss: -0.06, natives: ['archer', 'ghost', 'gravehook', 'zombie'], pack: ['gravehook', 'archer', 'ghost'], hazard: 'pits',
     battle: { floor: [58, 58, 62], wall: [84, 82, 80], wallTop: ['#a8a49a', '#7c786e'] } },
   { id: 'flooded', name: 'The Drowned Halls', wall: 'brick', wallColor: [78, 108, 106], floor: 'wet', floorColor: [58, 76, 82], ceiling: 'rock',
-    light: [0.8, 0.95, 1], moss: 0.5, natives: ['bloat', 'spider', 'ghost', 'lurker'], pack: ['lurker', 'lurker', 'spider'], hazard: 'water',
+    light: [0.8, 0.95, 1], moss: 0.5, natives: ['bloat', 'spider', 'ghost', 'lurker', 'siren'], pack: ['lurker', 'lurker', 'spider'], hazard: 'water',
     battle: { floor: [40, 54, 58], wall: [50, 70, 70], wallTop: ['#6a9090', '#4a6a6a'] } },
   { id: 'forge', name: 'The Molten Forge', wall: 'basalt', wallColor: [70, 56, 54], floor: 'ember', floorColor: [58, 46, 44], ceiling: 'rock',
-    light: [1, 0.78, 0.6], moss: 0, natives: ['orc', 'shaman', 'bloat', 'imp'], pack: ['imp', 'imp', 'imp', 'orc'], hazard: 'lava',
+    light: [1, 0.78, 0.6], moss: 0, natives: ['orc', 'shaman', 'bloat', 'imp', 'golem'], pack: ['imp', 'imp', 'imp', 'orc'], hazard: 'lava',
     battle: { floor: [60, 47, 42], wall: [40, 30, 28], wallTop: ['#3e2e2a', '#2a1e1c'] } },
 ];
 const themeFor = depth => THEMES[Math.floor((depth - 1) / 2) % THEMES.length];
@@ -52,6 +52,7 @@ const ENEMY_GROUPS = [
   ['orc', 'goblin', 'shaman'],
   ['archer', 'archer', 'goblin'],
   ['ghost', 'ghost'],
+  ['zombie', 'zombie', 'bat'],
   ['bloat', 'goblin', 'goblin'],
   ['orc', 'goblin', 'goblin', 'archer'],
   ['spider', 'spider', 'shaman'],
@@ -59,6 +60,9 @@ const ENEMY_GROUPS = [
   ['ghost', 'bloat', 'archer', 'shaman'],
   ['orc', 'archer', 'archer', 'goblin', 'goblin'],
   ['orc', 'orc', 'shaman', 'spider', 'ghost'],
+  ['troll', 'goblin', 'shaman', 'bat', 'bat'],
+  ['golem', 'orc', 'siren', 'archer'],
+  ['troll', 'zombie', 'ghost', 'shaman', 'archer'],
 ];
 
 /** Shrine blessings last until the party returns to town; a new one replaces the old. */

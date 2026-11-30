@@ -38,14 +38,42 @@ function drawBackground() {
   ctx.fillStyle = grad; ctx.fillRect(0, 0, CONFIG.width, CONFIG.height);
 }
 
+/** Turn-order miniatures: how much to zoom out (and nudge sideways) creatures wider than they are tall. */
+const PORTRAIT_FIT = {
+  spider: { zoom: 0.62, dx: 2 }, spiderQueen: { zoom: 0.55, dx: 2 }, rat: { zoom: 0.62, dx: 3 }, bat: { zoom: 0.7, dy: 6 },
+  golem: { zoom: 0.72 }, bloat: { zoom: 0.8 }, lurker: { zoom: 0.85 }, ghost: { zoom: 0.9 },
+};
+
 function drawPortrait(unit, x, y, radius, { dim = false, active = false } = {}) {
   ctx.save();
   ctx.globalAlpha = dim ? 0.4 : 1;
-  ctx.beginPath(); ctx.arc(x, y, radius, 0, TAU); ctx.fillStyle = unit.def.color; ctx.fill();
+  // A medallion: the unit's colour behind a miniature of the unit itself, framed by its side's ring.
+  ctx.beginPath(); ctx.arc(x, y, radius, 0, TAU);
+  const bg = ctx.createRadialGradient(x, y - radius * 0.3, 1, x, y, radius);
+  const n = parseInt(unit.def.color.slice(1), 16), lum = 0.3 * (n >> 16) + 0.59 * ((n >> 8) & 255) + 0.11 * (n & 255);
+  const lift = lum < 100 ? 1.9 : 1;                                   // dark creatures (bats) need a lighter backdrop to show
+  bg.addColorStop(0, shadeHex(unit.def.color, 0.75 * lift)); bg.addColorStop(1, shadeHex(unit.def.color, 0.3 * lift));
+  ctx.fillStyle = bg; ctx.fill();
+  const look = LOOKS[unit.type];
+  if (look) {
+    ctx.save();
+    ctx.clip();
+    // Fit the figure's height to the medallion, cropping a little off the feet so the face reads well.
+    const fit = PORTRAIT_FIT[unit.type] || {}, zoom = fit.zoom || 1, facing = unit.facing || 1;
+    const height = Math.max(24, -(look.top || -50));
+    const scale = (radius * 2.15) / height * zoom;
+    const top = zoom < 1 ? -radius * 0.55 : -radius * 0.92;          // zoomed-out creatures sit in the middle
+    ctx.translate(x - (fit.dx || 0) * scale * facing, y + top + height * scale + (fit.dy || 0) * scale);
+    ctx.scale(scale * facing, scale);
+    try { drawFigure(ctx, look); } catch (e) { /* a missing figure must not break the header */ }
+    ctx.restore();
+  } else {
+    drawText(unit.name[0], x, y + 5, { size: 15, color: '#fff', align: 'center', weight: 800 });
+  }
+  ctx.beginPath(); ctx.arc(x, y, radius, 0, TAU);
   ctx.lineWidth = active ? 4 : 2.5;
   ctx.strokeStyle = active ? COLOR.gold : unit.team === 'hero' ? '#cfe3ff' : '#ff7a7a';
   ctx.stroke();
-  drawText(unit.name[0], x, y + 5, { size: 15, color: unit.type === 'archer' ? '#333' : '#fff', align: 'center', weight: 800 });
   ctx.restore();
 }
 

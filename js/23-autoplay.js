@@ -35,9 +35,13 @@ function simProblem(kind, detail) {
 
 /* ---- copying a battle for trials ---- */
 
-const SIM_SHARED_KEYS = new Set(['def', 'encounter']);      // rule tables and the encounter are shared, never copied
+// Rule tables, the encounter and everything that is only drawn (textures, cached canvases) are
+// shared, never copied: a battle's look alone holds over a hundred thousand texture pixels, and a
+// trial is run for every move the bot considers.
+const SIM_SHARED_KEYS = new Set(['def', 'encounter', 'look', 'terrainCache', 'decor']);
 function simClone(value, memo = new Map()) {
   if (value === null || typeof value !== 'object') return value;
+  if (ArrayBuffer.isView(value) || (typeof HTMLCanvasElement !== 'undefined' && value instanceof HTMLCanvasElement)) return value;
   if (memo.has(value)) return memo.get(value);
   let out;
   if (Array.isArray(value)) { out = []; memo.set(value, out); for (const v of value) out.push(simClone(v, memo)); return out; }

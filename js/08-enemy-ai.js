@@ -16,6 +16,11 @@ async function takeEnemyTurn(unit) {
   }
   if (unit.dead || checkOutcome()) return;
   if (unit.def.aquatic && tileAt(unit) === TILE.WATER && unit.hp < unit.maxHp) await healUnit(unit, 3, '#5ac8ff');   // Mire Lurkers mend in the water
+  if (unit.def.regen) {                                                           // Cave Trolls regrow, unless fire got to them
+    if (unit.scorched) { const b = bodyOf(unit); Fx.floatText(b.x, b.y - 50, 'SEARED', '#ff9a3c'); }
+    else if (unit.hp < unit.maxHp) await healUnit(unit, unit.def.regen, '#9aff7a');
+    unit.scorched = false;
+  }
 
   await (ENEMY_BEHAVIORS[unit.def.ai] || meleeBehavior)(unit);
 

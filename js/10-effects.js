@@ -76,6 +76,12 @@ const Fx = {
       try { t.step(p); } catch (e) { reportProblem(e, 'animation'); }
       if (p >= 1) { this.tweens.splice(this.tweens.indexOf(t), 1); t.resolve(); }
     }
+    // Effects end on the clock here, not when drawn: a frame that fails to draw (or a screen that
+    // doesn't draw the board) must never leave a turn waiting on an effect forever.
+    for (const e of [...this.effects]) {
+      if (now - e.start < e.ms) continue;
+      this.effects.splice(this.effects.indexOf(e), 1); e.resolve();
+    }
     for (const p of this.particles) {
       p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.gravity * dt; p.vx *= 0.97;
     }
@@ -89,7 +95,6 @@ const Fx = {
     for (const e of [...this.effects]) {
       const p = clamp((now - e.start) / e.ms, 0, 1);
       try { g.save(); e.draw(g, p); } catch (err) { reportProblem(err, 'effect'); } finally { g.restore(); }
-      if (p >= 1) { this.effects.splice(this.effects.indexOf(e), 1); e.resolve(); }
     }
   },
 

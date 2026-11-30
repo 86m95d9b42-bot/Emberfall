@@ -41,7 +41,16 @@ window.addEventListener('error', event => console.warn('Page error (ignored by t
 window.addEventListener('unhandledrejection', event => console.warn('Unhandled promise (ignored by the game):', event.reason));
 
 /** Watchdogs: a battle busy far longer than any animation, or a dungeon transition that never finished. */
+let lastWatch = 0;
 function watchdogs(now) {
+  // Time with no frames (a hidden tab, a sleeping laptop) is not the game being stuck: don't count it.
+  const gap = lastWatch ? now - lastWatch : 0;
+  lastWatch = now;
+  if (gap > 1000) {
+    if (battle && battle.busySince) battle.busySince += gap;
+    if (explorer && explorer.transition) explorer.transition.start += gap;
+    if (explorer && explorer.anim) explorer.anim.start += gap;
+  }
   if (screen === 'battle' && battle && !battle.outcome) {
     if (battle.busy) {
       battle.busySince = battle.busySince || now;
@@ -195,4 +204,10 @@ function drawUpdateDialog() {
 }
 
 Settings.load();
-if (!CONFIG.headless) { Save.init(); startAudioEarly(); requestAnimationFrame(frame); Updater.check(); }
+// Start once every script has loaded: computer play (section 23) loads after this file, and a frame
+// drawn before it exists would fail.
+function boot() { Save.init(); startAudioEarly(); requestAnimationFrame(frame); Updater.check(); }
+if (!CONFIG.headless) {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
+  else boot();
+}

@@ -139,6 +139,31 @@ const UNIT_TYPES = {
     attack: { name: 'Searing Claw', damage: 3, minRange: 1, maxRange: 1 },
     fireproof: true, trail: true, trait: 'Unharmed by fire and lava, and leaves a trail of flames wherever it scurries.',
   },
+  bat: {
+    name: 'Vampire Bat', team: 'enemy', size: 0.7, hp: 5, move: 6, armor: 0, initiative: 8, color: '#5a3a4a', ai: 'melee',
+    attack: { name: 'Blood Drain', damage: 2, minRange: 1, maxRange: 1 },
+    drain: 2, trait: 'Very fast and very frail. Every bite heals it by 2. Swat it before it gorges.',
+  },
+  troll: {
+    name: 'Cave Troll', team: 'enemy', size: 1.1, hp: 18, move: 3, armor: 1, initiative: 2, color: '#6a7a5a', ai: 'melee',
+    attack: { name: 'Smash', damage: 5, minRange: 1, maxRange: 1 },
+    regen: 2, trait: 'Regrows 2 HP every turn, unless it was burned since its last turn. Bring fire.',
+  },
+  zombie: {
+    name: 'Rotting Zombie', team: 'enemy', hp: 16, move: 2, armor: 0, initiative: 1, color: '#7a8a6a', ai: 'melee',
+    attack: { name: 'Rotten Grip', damage: 4, minRange: 1, maxRange: 1 },
+    inflict: { id: 'weak', turns: 1 }, trait: 'Slow and tireless. Its rotten grip Weakens whoever it catches.',
+  },
+  siren: {
+    name: 'Drowned Siren', team: 'enemy', hp: 9, move: 3, armor: 0, initiative: 5, color: '#5ab8c8', ai: 'ranged',
+    attack: { name: 'Luring Song', damage: 2, minRange: 2, maxRange: 4, projectile: 'shadow' },
+    aquatic: true, inflict: { id: 'slow', turns: 1 }, trait: 'Sings from afar and Slows whoever hears it. Like the lurkers, it is hard to hurt in water.',
+  },
+  golem: {
+    name: 'Magma Golem', team: 'enemy', size: 1.15, hp: 20, move: 2, armor: 2, initiative: 1, color: '#c0502a', ai: 'melee',
+    attack: { name: 'Molten Slam', damage: 5, minRange: 1, maxRange: 1 },
+    fireproof: true, deathFire: true, trait: 'Heavily armoured and fireproof. When it breaks, it sets its hex and everything around it on fire.',
+  },
 
   // ---- floor bosses (they rotate with depth) ----
   ogre: {
@@ -186,7 +211,7 @@ const ENCOUNTERS = {
     label: 'Skirmish',
     subtitle: 'A random warband from the dungeon',
     enemies: ['goblin', 'goblin', 'goblin', 'archer', 'orc'],
-    roll: () => ({ enemies: Array.from({ length: 5 }, () => pick(['goblin', 'goblin', 'archer', 'orc', 'shaman', 'spider', 'ghost', 'bloat'])) }),
+    roll: () => ({ enemies: Array.from({ length: 5 }, () => pick(['goblin', 'goblin', 'archer', 'orc', 'shaman', 'spider', 'ghost', 'bloat', 'bat', 'zombie', 'troll'])) }),
   },
   boss: {
     label: 'Boss Fight',

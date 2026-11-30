@@ -63,6 +63,38 @@ test('Fire Imps leave flames behind and do not burn', `
   assert(!burnsHere(imp2, { c: 6, r: 4 }) && burnsHere(hero, { c: 6, r: 4 }), 'burnsHere');
 `);
 
+test('Vampire Bats heal by draining', `
+  const [bat, hero] = arena([['bat', 5, 4], ['fighter', 6, 4]]);
+  bat.hp = 1; hero.hp = hero.maxHp = 99; battle.active = bat;
+  await basicAttack(bat, hero);
+  assert(bat.hp === 3, 'bat should heal 2, hp ' + bat.hp);
+`);
+
+test('Cave Trolls regrow, except after being burned', `
+  const [troll, hero] = arena([['troll', 9, 4], ['fighter', 1, 4]]);
+  troll.hp = 10; battle.active = troll; battle.slamWarning = null;
+  await takeEnemyTurn(troll);
+  assert(troll.hp === 12, 'troll should regrow 2, hp ' + troll.hp);
+  await dealDamage(troll, 2, { ignoreArmor: true, label: 'BURN' });
+  const hp = troll.hp; battle.active = troll;
+  await takeEnemyTurn(troll);
+  assert(troll.hp === hp && !troll.scorched, 'burned troll should not regrow: ' + hp + ' -> ' + troll.hp);
+`);
+
+test('Magma Golems set fire around them when they break', `
+  const [golem] = arena([['golem', 5, 4], ['fighter', 1, 1]]);
+  await dealDamage(golem, 99, { ignoreArmor: true });
+  assert(golem.dead, 'golem should die');
+  for (const cell of [golem, ...Hex.neighbors(golem)]) assert(battle.fires.some(f => Hex.same(f, cell)), 'no fire at ' + cell.c + ',' + cell.r);
+`);
+
+test('Zombies Weaken and Sirens Slow', `
+  const [zombie, siren, a, b] = arena([['zombie', 5, 4], ['siren', 9, 4], ['fighter', 6, 4], ['mage', 6, 6]]);
+  battle.active = zombie; await basicAttack(zombie, a);
+  battle.active = siren; await basicAttack(siren, b);
+  assert(hasStatus(a, 'weak') && hasStatus(b, 'slow'), JSON.stringify([a.status, b.status]));
+`);
+
 test('Gravehooks drag a hero closer, but never into a pit', `
   const [hook, hero] = arena([['gravehook', 9, 4], ['mage', 5, 4]]);
   hook.cooldown = 0; battle.active = hook;

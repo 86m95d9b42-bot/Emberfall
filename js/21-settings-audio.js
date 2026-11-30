@@ -579,6 +579,13 @@ const Music = {
     const ctx = Sound.ctx;
     if (!this.gainNode || ctx.state !== 'running') return;
     const track = MUSIC[this.track];
+    // Background tabs run this timer as rarely as once a minute while the audio clock keeps going:
+    // skip the missed notes instead of building them all at once (a stall and a burst of noise).
+    if (this.nextTime < ctx.currentTime) {
+      const missed = Math.ceil((ctx.currentTime - this.nextTime) / track.stepTime);
+      this.nextTime += missed * track.stepTime;
+      this.step += missed;
+    }
     while (this.nextTime < ctx.currentTime + 0.2) {
       track.play(this.step, this.nextTime, this);
       this.nextTime += track.stepTime;

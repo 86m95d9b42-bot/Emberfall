@@ -173,6 +173,7 @@ async function dealDamage(target, amount, { ignoreArmor = false, pierce = 0, lab
   }
   target.hp = Math.max(0, target.hp - damage);
   target.flash = 1;
+  if (['BURN', 'LAVA', 'FIRE'].includes(label)) target.scorched = true;          // fire stops a Cave Troll regrowing
 
   const body = bodyOf(target), top = body.y - (target.def.large ? 44 : 32);
   Sound.play(['BURN', 'LAVA', 'FIRE'].includes(label) ? 'burn' : label === 'POISON' ? 'poison' : 'hit',
@@ -195,6 +196,12 @@ async function kill(unit) {
   await Fx.tween(420, p => { unit.alpha = 1 - p; unit.scale = 1 - 0.25 * p; });
   unit.dead = true;
   if (unit.def.explodes) await explode(unit);
+  if (unit.def.deathFire) {                                                        // Magma Golems crack open in a burst of flame
+    logMessage(`${unit.name} cracks apart in a gout of flame!`);
+    for (const cell of [unit, ...Hex.neighbors(unit)]) if (Hex.inBounds(cell)) setFire(cell);
+    Fx.burst(body.x, body.y, { count: 30, color: '#ff7a30', speed: 150, life: 0.7, size: 3.5 });
+    Sound.play('burn', { x: body.x });
+  }
 }
 
 /** Plague Bloats burst when they die, hurting everyone next to them, friend or foe. */
@@ -244,6 +251,7 @@ async function basicAttack(attacker, target) {
     const body = bodyOf(target);
     Fx.floatText(body.x, body.y - 52, 'POISONED', '#9aff5a');
   }
+  if (attacker.def.drain && !attacker.dead) await healUnit(attacker, attacker.def.drain, '#ff4a6a');   // Vampire Bats feed on every bite
   if (attacker.def.inflict && !target.dead) addStatus(target, attacker.def.inflict.id, attacker.def.inflict.turns, attacker.def.inflict.amount);
   if (!ranged && target.stats.thorns && !attacker.dead) await dealDamage(attacker, target.stats.thorns, { ignoreArmor: true, label: 'THORNS', color: '#9aff5a' });
 
