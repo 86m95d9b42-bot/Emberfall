@@ -57,7 +57,7 @@ function arenaTiles(encounter) {
 }
 
 /* ---- ambushes: the party starts in the middle of the board with the monsters all around ---- */
-const AMBUSH_CENTER = { c: 6, r: 4 };
+const AMBUSH_CENTER = { c: 4, r: 3 };
 const AMBUSH_RING = [3, 4, 2];                  // how far out the monsters stand, best first
 
 /** The party's cells when ambushed, in party order: the front-liner in the middle, the rest close round. */
@@ -189,15 +189,16 @@ function createBattle(encounter) {
  *   corridor – a long hall: solid walls top and bottom with a few alcoves
  */
 function generateTiles(style = 'arena') {
-  const start = { c: 1, r: 4 };
+  const start = HERO_SLOTS[0];
   const clusterRange = { arena: [7, 11], room: [4, 7], corridor: [2, 4] }[style] || [7, 11];
-  const [minR, maxR] = style === 'corridor' ? [2, 6] : [0, Hex.rows - 1];
+  const last = Hex.rows - 1, mid = Math.floor(last / 2);
+  const [minR, maxR] = style === 'corridor' ? [1, last - 1] : [0, last];
   for (let attempt = 0; attempt < 500; attempt++) {
     const tiles = Array.from({ length: Hex.rows }, () => Array(Hex.cols).fill(TILE.FLOOR));
     if (style === 'corridor') buildCorridorWalls(tiles);
     const clusters = randInt(...clusterRange);
     for (let i = 0; i < clusters; i++) {
-      const cell = { c: randInt(OBSTACLE_ZONE.minC, OBSTACLE_ZONE.maxC), r: randInt(Math.max(minR, style === 'corridor' ? 3 : 0), Math.min(maxR, style === 'corridor' ? 5 : maxR)) };
+      const cell = { c: randInt(OBSTACLE_ZONE.minC, OBSTACLE_ZONE.maxC), r: style === 'corridor' ? randInt(mid - 1, mid + 1) : randInt(minR, maxR) };
       const kind = Math.random() < (style === 'corridor' ? 0.5 : 0.68) ? TILE.WALL : TILE.PIT;
       tiles[cell.r][cell.c] = kind;
       if (Math.random() < 0.45) {
@@ -212,8 +213,9 @@ function generateTiles(style = 'arena') {
 }
 
 function buildCorridorWalls(tiles) {
-  for (let c = 0; c < Hex.cols; c++) tiles[0][c] = tiles[1][c] = tiles[7][c] = tiles[8][c] = TILE.WALL;
-  for (let i = 0; i < 4; i++) tiles[pick([1, 7])][randInt(2, Hex.cols - 2)] = TILE.FLOOR;    // alcoves
+  const last = Hex.rows - 1;                      // one solid row top and bottom
+  for (let c = 0; c < Hex.cols; c++) tiles[0][c] = tiles[last][c] = TILE.WALL;
+  for (let i = 0; i < 4; i++) tiles[pick([0, last])][randInt(2, Hex.cols - 2)] = TILE.FLOOR;    // alcoves
 }
 
 function floorIsConnected(tiles, start) {

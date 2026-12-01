@@ -40,12 +40,12 @@ const CONFIG = {
 const APP_VERSION = '1.1.0';
 
 const BOARD = {
-  cols: 12,
-  rows: 9,
-  hexSize: 36,       // centre-to-corner radius, px
+  cols: 10,
+  rows: 7,
+  hexSize: 43,       // centre-to-corner radius, px (sized so the board spans the same width as the old 12 × 9 one)
   squash: 0.72,      // vertical squash that gives the isometric tilt
   originX: 26,
-  originY: 150,
+  originY: 162,       // shorter board, so nudged down to stay centred in the view
   tileDepth: 11,     // height of a floor tile's raised edge
   view: { x: 0, y: 96, w: 704, h: 530 },
 };

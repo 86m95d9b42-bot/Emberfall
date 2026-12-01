@@ -206,6 +206,87 @@ function doorCrossing(door, px, py, rdx, rdy, mx, my) {
   return t > 0 && frac >= 0 && frac < 1 ? { t, frac } : null;
 }
 
+/* ---- gaps in the wall between two corridors: a barred window, caved-in rubble, a crumbled arch ----
+   Each is a see-through panel through the middle of its square (like a gate), built from the floor's
+   own wall texture so it matches the stone around it. CLEAR pixels show what lies beyond. */
+
+const texel = (tex, x, y) => { const i = (y * 64 + x) * 3; return [tex[i], tex[i + 1], tex[i + 2]]; };
+const averageRgb = tex => { const s = [0, 0, 0]; for (let i = 0; i < tex.length; i += 3) { s[0] += tex[i]; s[1] += tex[i + 1]; s[2] += tex[i + 2]; } return s.map(v => v / (tex.length / 3)); };
+
+/** A small arched window in the wall, framed in dressed stone, with iron bars across it. */
+function barredWindowTexture(wall) {
+  return makeTexture((x, y) => {
+    const stone = texel(wall, x, y);
+    if (inArch(x, y, 32, 18, 12, 44)) {
+      const bx = (x - 14) % 8;
+      if (bx >= 0 && bx < 2 && x > 14 && x < 50) return scaleRgb(IRON, 0.85 + bx * 0.35);                 // upright bars
+      if (y === 28 || y === 29) return scaleRgb(IRON, y === 28 ? 1.15 : 0.75);                             // crossbar
+      return CLEAR;
+    }
+    if (inArch(x, y, 32, 23, 7, 49)) {                                                                       // the stone frame and sill
+      const edge = archDepth(x, y, 32, 23, 7, 49) < 1.2 || inArch(x, y, 32, 19, 11, 45);
+      return scaleRgb(mixRgb(stone, [150, 144, 150], 0.25), edge ? 0.55 : y > 44 ? 0.95 : 1.12);
+    }
+    return stone;
+  });
+}
+
+/** Where the wall caved in: a ragged lip of stone still hanging above, a heap of broken blocks below. */
+function rubbleTexture(wall) {
+  // Broken blocks, greyed a little toward plain stone, heaped highest in the middle of the gap.
+  const avg = mixRgb(averageRgb(wall), [118, 112, 116], 0.35), heapAt = x => 8 + 20 * Math.max(0, 1 - ((x - 32) / 44) ** 2);
+  const coreTop = x => 64 - heapAt(x) * 0.6;
+  const rocks = Array.from({ length: 34 }, (_, i) => {
+    const x = hash(i, 1, 501) * 72 - 4, r = 3 + hash(i, 2, 502) * 4.5;
+    // every block rests on the packed heap, never floating above it
+    const y = lerp(64 - r * 0.6, coreTop(x) - r * 0.2, hash(i, 3, 503));
+    return { x, y, r, a: hash(i, 5, 509) * Math.PI, stretch: 0.7 + hash(i, 6, 510) * 0.6, tone: 0.65 + hash(i, 4, 504) * 0.5 };
+  }).sort((a, b) => a.y - b.y);                                                    // lower blocks sit in front
+  // How far (x, y) is inside a block, 0 at its middle and 1 on its edge: a rounded, tilted square.
+  const blockDist = (k, x, y) => {
+    const dx = x - k.x, dy = y - k.y, c = Math.cos(k.a), s = Math.sin(k.a);
+    const u = Math.abs(dx * c + dy * s) / (k.r * k.stretch), v = Math.abs(-dx * s + dy * c) / (k.r / k.stretch);
+    return Math.cbrt(u * u * u + v * v * v);
+  };
+  return makeTexture((x, y) => {
+    const lip = 6 + valueNoise(x, 0, 8, 505) * 9 + (hash(x >> 2, 0, 506) - 0.5) * 4;
+    if (y < lip) return scaleRgb(texel(wall, x, y), y > lip - 2 ? 0.5 : 1);         // broken edge of the wall above
+    let rock = null, d = 1;
+    for (const k of rocks) { const kd = blockDist(k, x, y); if (kd < 1) { rock = k; d = kd; } }
+    const core = y > coreTop(x) + (hash(x >> 1, 0, 507) - 0.5) * 3;
+    if (!rock && !core) return CLEAR;
+    const grain = 0.9 + hash(x, y, 508) * 0.2;
+    if (!rock) return scaleRgb(avg, (0.38 + 0.12 * hash(x >> 1, y >> 1, 511)) * grain);   // grit and chips between the blocks
+    const top = (rock.y - y) / rock.r;                                              // lit from above: the top face is brighter
+    return scaleRgb(avg, rock.tone * grain * (d > 0.8 ? 0.5 : 0.85 + Math.max(0, top) * 0.35));
+  });
+}
+
+/** An old archway, bricked up to waist height, the infill crumbling away at the top. */
+function crumbledArchTexture(wall) {
+  return makeTexture((x, y) => {
+    const stone = texel(wall, x, y);
+    if (inArch(x, y, 32, 20, 6, 64)) {
+      const top = 38 + valueNoise(x, 0, 8, 511) * 12 + (hash(x >> 1, 0, 512) - 0.5) * 4;
+      if (y < top) return CLEAR;
+      const course = Math.floor((y - 40) / 6), joint = (y - 40) % 6 === 0 || (x + (course & 1) * 5) % 10 === 0;
+      return scaleRgb(stone, y < top + 1.5 ? 1.2 : joint ? 0.55 : 0.88);              // rough infill blocks
+    }
+    if (inArch(x, y, 32, 25, 1, 64)) {                                                // the arch ring: big dressed stones
+      const cy = 1 + 25, round = y < cy;
+      const joint = round ? (Math.atan2(y - cy, x - 32) * 180 / Math.PI + 360) % 18 < 1.6 : y % 9 === 0;
+      const edge = archDepth(x, y, 32, 25, 1, 64) < 1.2;
+      return scaleRgb(mixRgb(stone, [150, 144, 150], 0.2), joint || edge ? 0.5 : 1.08);
+    }
+    return stone;
+  });
+}
+
+function wallGapTextures(textures) {
+  const wall = textures[MAP.WALL];
+  return textures.gaps || (textures.gaps = { bars: barredWindowTexture(wall), rubble: rubbleTexture(wall), arch: crumbledArchTexture(wall) });
+}
+
 /* ---- the seven wall styles (each floor uses one: see WALL_STYLE_BY_DEPTH) ---- */
 
 /**
@@ -1050,10 +1131,13 @@ function paintStylePillar(g, w, h, styleId) {
   }
 }
 
+/** How wide a column's sprite is, in sprite pixels (a whole square is SPRITE_PX_PER_CELL across). */
+const PILLAR_SPRITE_W = 70;
+
 /** The column sprite for a wall style, built the first time it is seen. */
 function pillarSprite(styleId) {
   const key = 'pillar:' + styleId;
-  return Ray.sprites[key] || (Ray.sprites[key] = makeSprite(46, SPRITE_PX_PER_CELL, (g, w, h) => paintStylePillar(g, w, h, styleId), 2));
+  return Ray.sprites[key] || (Ray.sprites[key] = makeSprite(PILLAR_SPRITE_W, SPRITE_PX_PER_CELL, (g, w, h) => paintStylePillar(g, w, h, styleId), 2));
 }
 
 function paintKey(g, w, h) {
@@ -1128,6 +1212,13 @@ function initRaycaster() {
   Ray.ctx = Ray.canvas.getContext('2d');
   Ray.image = Ray.ctx.createImageData(Ray.w, Ray.h);
   Ray.zbuf = new Float32Array(Ray.w);
+  // See-through panels (gates, bars, rubble, arches) go on their own layer, drawn between the sprites
+  // behind them and the sprites in front; ovz holds, per column, the nearest panel's distance.
+  Ray.over = document.createElement('canvas');
+  Ray.over.width = Ray.w; Ray.over.height = Ray.h;
+  Ray.overCtx = Ray.over.getContext('2d');
+  Ray.overImage = Ray.overCtx.createImageData(Ray.w, Ray.h);
+  Ray.ovz = new Float32Array(Ray.w);
   Ray.sprites = {
     chest: makeSprite(90, 64, paintChest, 2),
     fountain: makeSprite(130, 120, paintFountain, 4),
@@ -1180,6 +1271,9 @@ function renderRaycast(now) {
   // Walls: one DDA ray per screen column. Doors and gates are thin walls through the middle of their
   // square: a ray that misses the door leaf (or slips between gate bars) carries on behind it.
   doorTextures(textures);
+  const gapTex = wallGapTextures(textures), over = Ray.overImage.data, ovz = Ray.ovz;
+  over.fill(0); ovz.fill(Infinity);
+  let anyOverlay = false;
   const doors = dungeon.doors, decorMap = wallDecorMap(dungeon, textures.styleId);
   const torchTick = Math.floor(now / 110);
   for (let x = 0; x < w; x++) {
@@ -1191,6 +1285,7 @@ function renderRaycast(now) {
     let sdx = rdx < 0 ? (pose.x - mx) * ddx : (mx + 1 - pose.x) * ddx;
     let sdy = rdy < 0 ? (pose.y - my) * ddy : (my + 1 - pose.y) * ddy;
     let side = 0, cell = MAP.WALL, doorHit = null, gateHit = null, cameFrom = doors.get(my * n + mx) || null;
+    const panels = [];
     for (let i = 0; i < 80; i++) {
       const prevDoor = doors.get(my * n + mx) || null;
       if (sdx < sdy) { sdx += ddx; mx += stepX; side = 0; } else { sdy += ddy; my += stepY; side = 1; }
@@ -1209,7 +1304,11 @@ function renderRaycast(now) {
         }
         continue;                                                       // the rest of a door's square is open
       }
-      if (cell !== MAP.FLOOR && cell !== MAP.PILLAR) break;           // pillars are drawn as sprites
+      if (cell === MAP.PILLAR && panels.length < 4) {                   // bars, rubble or an arch across the gap
+        const gap = wallGapAt(dungeon, mx, my), hit = gap && doorCrossing(gap, pose.x, pose.y, rdx, rdy, mx, my);
+        if (hit) panels.push({ t: hit.t, frac: hit.frac, tex: gapTex[gap.kind], shade: gap.axis === 'x' ? 1 : 0.72, lift: 0 });
+      }
+      if (cell !== MAP.FLOOR && cell !== MAP.PILLAR) break;           // columns are drawn as sprites
     }
 
     let perp, tx, tex, shade, glow = null;
@@ -1257,32 +1356,36 @@ function renderRaycast(now) {
       texPos += step;
     }
 
-    // A gate in front: draw its bars over whatever is behind, lifted by how far it has opened.
-    if (gateHit && gateHit.t < perp) {
-      const g = gateHit, gt = textures.gate, lift = g.door.open || 0;
-      const gH = h / g.t, gTop = half - gH / 2, gx = clamp((g.frac * 64) | 0, 0, 63);
-      const visible = gH * (1 - lift);                                 // the part still below the ceiling
-      const gy0 = Math.max(0, Math.floor(gTop)), gy1 = Math.min(h, Math.ceil(gTop + visible));
-      const GL = torchLight(g.t) * flicker * (g.door.axis === 'x' ? 1 : 0.72);
-      for (let y = gy0; y < gy1; y++) {
-        const v = (y - gTop) / gH + lift;                              // lifting slides the bars upward
-        const t = ((((v * 64) | 0) & 63) * 64 + gx) * 3;
-        if (isClear(gt, t)) continue;
+    // Panels in front of the wall (a gate lifted by how far it has opened), far to near, on the overlay layer.
+    if (gateHit) panels.push({ t: gateHit.t, frac: gateHit.frac, tex: textures.gate, shade: gateHit.door.axis === 'x' ? 1 : 0.72, lift: gateHit.door.open || 0 });
+    if (panels.length > 1) panels.sort((a, b) => b.t - a.t);
+    for (const p of panels) {
+      if (p.t >= perp) continue;
+      const pt = p.tex, lift = p.lift;
+      const pH = h / p.t, pTop = half - pH / 2, px = clamp((p.frac * 64) | 0, 0, 63);
+      const visible = pH * (1 - lift);                                 // the part still below the ceiling
+      const py0 = Math.max(0, Math.floor(pTop)), py1 = Math.min(h, Math.ceil(pTop + visible));
+      const PL = torchLight(p.t) * flicker * p.shade;
+      for (let y = py0; y < py1; y++) {
+        const v = (y - pTop) / pH + lift;                              // lifting slides a gate's bars upward
+        const t = (((((v * 64) | 0) & 63) * 64) + px) * 3;
+        if (isClear(pt, t)) continue;
         const i = (y * w + x) * 4;
-        data[i] = gt[t] * GL * tr; data[i + 1] = gt[t + 1] * GL * tg; data[i + 2] = gt[t + 2] * GL * tb;
+        over[i] = pt[t] * PL * tr; over[i + 1] = pt[t + 1] * PL * tg; over[i + 2] = pt[t + 2] * PL * tb; over[i + 3] = 255;
       }
+      ovz[x] = p.t; anyOverlay = true;
     }
   }
   Ray.ctx.putImageData(Ray.image, 0, 0);
 
-  drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now);
+  drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now, anyOverlay);
 }
 
-function drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now) {
-  const { w, h, zbuf } = Ray, g = Ray.ctx;
+function drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now, anyOverlay = false) {
+  const { w, h, zbuf, ovz } = Ray, g = Ray.ctx;
   const invDet = 1 / (planeX * dirY - dirX * planeY);
   const visible = [];
-  for (const entity of [...dungeon.entities, ...dungeon.pillars]) {
+  for (const entity of [...dungeon.entities, ...dungeon.pillars.filter(p => p.kind === 'pillar')]) {
     if (entity.hidden) continue;
     const cx = entity.rx + 0.5 - pose.x, cy = entity.ry + 0.5 - pose.y;
     if (cx * cx + cy * cy > 200) continue;
@@ -1298,17 +1401,26 @@ function drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now) {
   }
   visible.sort((a, b) => b.depth - a.depth);                        // far to near (stable: stairs before boss)
 
-  for (const { entity, sprite, depth, across } of visible) {
-    const screenX = (w / 2) * (1 + across / depth), cellH = h / depth;
-    const sh = cellH * sprite.height, sw = sh * sprite.aspect;
-    const bob = entity.kind === 'enemies' ? Math.sin(now / 300 + entity.x * 2) * cellH * 0.012 : 0;
-    const top = h / 2 + cellH / 2 - sh + bob, left = screenX - sw / 2;
-    const img = sprite.levels[clamp(Math.round(torchLight(depth) * flicker * 8), 0, 8)];
-    const x0 = Math.max(0, Math.floor(left)), x1 = Math.min(w, Math.ceil(left + sw));
-    const srcW = Math.max(1, img.width / sw);
-    for (let x = x0; x < x1; x++) {
-      if (depth >= zbuf[x]) continue;
-      g.drawImage(img, (x - left) / sw * img.width, 0, srcW, img.height, x, top, 1, sh);
+  // Sprites behind a see-through panel first, then the panels, then the sprites in front of them.
+  const pass = behind => {
+    for (const { entity, sprite, depth, across } of visible) {
+      const screenX = (w / 2) * (1 + across / depth), cellH = h / depth;
+      const sh = cellH * sprite.height, sw = sh * sprite.aspect;
+      const bob = entity.kind === 'enemies' ? Math.sin(now / 300 + entity.x * 2) * cellH * 0.012 : 0;
+      const top = h / 2 + cellH / 2 - sh + bob, left = screenX - sw / 2;
+      const img = sprite.levels[clamp(Math.round(torchLight(depth) * flicker * 8), 0, 8)];
+      const x0 = Math.max(0, Math.floor(left)), x1 = Math.min(w, Math.ceil(left + sw));
+      const srcW = Math.max(1, img.width / sw);
+      for (let x = x0; x < x1; x++) {
+        if (depth >= zbuf[x] || (depth >= ovz[x]) !== behind) continue;
+        g.drawImage(img, (x - left) / sw * img.width, 0, srcW, img.height, x, top, 1, sh);
+      }
     }
+  };
+  if (anyOverlay) {
+    pass(true);
+    Ray.overCtx.putImageData(Ray.overImage, 0, 0);
+    g.drawImage(Ray.over, 0, 0);
   }
+  pass(false);
 }

@@ -203,7 +203,9 @@ const UNIT_TYPES = {
 const BOSS_ROTATION = ['ogre', 'lich', 'spiderQueen'];
 
 /** Where the party starts a battle, in party order (front line first). */
-const HERO_SLOTS = [{ c: 1, r: 4 }, { c: 1, r: 2 }, { c: 0, r: 5 }, { c: 0, r: 3 }];
+const HERO_SLOTS = [{ c: 1, r: 3 }, { c: 1, r: 1 }, { c: 0, r: 4 }, { c: 0, r: 2 }];
+/** Where a boss stands at the start of a fight. */
+const BOSS_CELL = Object.freeze({ c: 7, r: 2 });
 const CLASSIC_LINEUP = ['fighter', 'rogue', 'ranger', 'mage'];
 
 const ENCOUNTERS = {
@@ -216,11 +218,11 @@ const ENCOUNTERS = {
   boss: {
     label: 'Boss Fight',
     subtitle: 'A random floor boss: Ogre Warlord, Lich or Spider Queen',
-    boss: { type: 'ogre', cell: { c: 9, r: 3 } },
+    boss: { type: 'ogre', cell: BOSS_CELL },
     enemies: ['archer', 'goblin'],
-    roll: () => { const type = pick(BOSS_ROTATION); return { boss: { type, cell: { c: 9, r: 3 } }, enemies: bossEscort(1, type) }; },
+    roll: () => { const type = pick(BOSS_ROTATION); return { boss: { type, cell: BOSS_CELL }, enemies: bossEscort(1, type) }; },
   },
 };
 
-const ENEMY_ZONE = { minC: 9, maxC: 11 };       // enemies spawn here
-const OBSTACLE_ZONE = { minC: 2, maxC: 8 };     // walls and pits only appear here
+const ENEMY_ZONE = { minC: 7, maxC: 9 };         // enemies spawn here
+const OBSTACLE_ZONE = { minC: 2, maxC: 6 };     // walls and pits only appear here

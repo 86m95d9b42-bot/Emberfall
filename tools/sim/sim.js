@@ -82,7 +82,7 @@ function simEncounter(depth, { boss = null, enemies = null } = {}) {
   const theme = themeFor(depth).id;
   if (boss) {
     const type = boss === 'any' || boss === true ? bossTypeFor(depth) : boss;
-    return { label: 'Depth ' + depth + ' boss ' + type, enemies: bossEscort(depth, type), boss: { type, cell: { c: 9, r: 3 }, hp: bossHp(depth, type) },
+    return { label: 'Depth ' + depth + ' boss ' + type, enemies: bossEscort(depth, type), boss: { type, cell: { c: 7, r: 2 }, hp: bossHp(depth, type) },
       terrain: 'room', theme, party, depth, context: 'dungeon', group: { boss: true, bossType: type } };
   }
   const group = enemies || rollEnemyGroup(depth);

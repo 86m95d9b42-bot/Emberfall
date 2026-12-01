@@ -33,7 +33,7 @@ for (const half of [0, 1]) {
 }
 check('every monster as a dungeon sprite', `CONFIG.headless = true; enterFloor(3); for (const t of Object.keys(UNIT_TYPES).filter(t => UNIT_TYPES[t].team === 'enemy')) dungeon.entities.push({ kind: 'enemies', enemies: [t, t], x: explorer.x + 1, y: explorer.y, rx: explorer.x + 1, ry: explorer.y }); CONFIG.headless = false; ${frame}`);
 for (const boss of ['ogre', 'lich', 'spiderQueen', 'emberKing']) {
-  check(`boss: ${boss}`, `CONFIG.headless = true; startBattle({ label: 'smoke', enemies: [], boss: { type: '${boss}', cell: { c: 9, r: 3 } }, terrain: 'room', context: 'test', depth: 10 }); telegraphBossPower(battle.units.find(u => u.def.boss)); CONFIG.headless = false; ${frame}`);
+  check(`boss: ${boss}`, `CONFIG.headless = true; startBattle({ label: 'smoke', enemies: [], boss: { type: '${boss}', cell: { c: 7, r: 2 } }, terrain: 'room', context: 'test', depth: 10 }); telegraphBossPower(battle.units.find(u => u.def.boss)); CONFIG.headless = false; ${frame}`);
 }
 check('battle result', `battle.outcome = 'win'; battle.outcomeShownAt = 0; ${frame}`);
 check('victory', `party = createParty(); goToTown(); winGame(); ${frame}`);

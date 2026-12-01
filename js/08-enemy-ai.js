@@ -341,7 +341,7 @@ async function callReinforcements(boss) {
   Fx.floatText(body.x, body.y - 70, 'ROAR!', '#ff7a50', true);
   await Fx.wait(350);
 
-  const spots = Hex.all.filter(c => c.c >= 8 && tileAt(c) === TILE.FLOOR && !unitAt(c));
+  const spots = Hex.all.filter(c => c.c >= ENEMY_ZONE.minC - 1 && tileAt(c) === TILE.FLOOR && !unitAt(c));
   for (let i = 0; i < RULES.reinforcements && spots.length; i++) {
     const helper = scaleEnemy(createUnit(type, takeRandom(spots)), battle.encounter.depth || 1);
     helper.alpha = 0;

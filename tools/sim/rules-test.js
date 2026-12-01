@@ -117,7 +117,7 @@ test('Goblin Sappers bomb a cluster of heroes, from range', `
 `);
 
 test('The Ember King marks two zones, sets them alight, and calls imps twice', `
-  createBattle({ label: 'test', enemies: [], boss: { type: 'emberKing', cell: { c: 9, r: 3 }, hp: 200 }, terrain: 'arena', context: 'test', depth: 10 });
+  createBattle({ label: 'test', enemies: [], boss: { type: 'emberKing', cell: { c: 7, r: 2 }, hp: 200 }, terrain: 'arena', context: 'test', depth: 10 });
   battle.tiles = battle.tiles.map(row => row.map(() => TILE.FLOOR));
   const king = battle.units.find(u => u.def.boss);
   for (const h of battle.units.filter(u => u.team === 'hero')) h.hp = h.maxHp = 500;
@@ -138,7 +138,7 @@ test('The Ember King marks two zones, sets them alight, and calls imps twice', `
 `);
 
 test('Other bosses still call for aid once, at half health', `
-  createBattle({ label: 'test', enemies: [], boss: { type: 'ogre', cell: { c: 9, r: 3 }, hp: 100 }, terrain: 'arena', context: 'test', depth: 3 });
+  createBattle({ label: 'test', enemies: [], boss: { type: 'ogre', cell: { c: 7, r: 2 }, hp: 100 }, terrain: 'arena', context: 'test', depth: 3 });
   const ogre = battle.units.find(u => u.def.boss);
   ogre.hp = 60; assert(!reinforcementsDue(ogre), 'too early');
   ogre.hp = 50; assert(reinforcementsDue(ogre), 'not at half');

@@ -259,8 +259,11 @@ function trimDeadEnds(grid, share) {
 
 /**
  * Pillars: four columns in the middle of larger rooms (the room's edge stays free, so they never
- * block a route), and here and there a column standing in the thin wall between two corridors.
+ * block a route). Here and there the thin wall between two corridors is opened up instead: a barred
+ * window, a heap of rubble where it caved in, or a crumbled arch. You can see through these into the
+ * next corridor but not walk through. `axis` is the way you look through the gap (as for doors).
  */
+const WALL_GAP_KINDS = ['bars', 'rubble', 'arch'];
 function placePillars(floor) {
   const { grid, rooms } = floor;
   for (const room of rooms) {
@@ -272,14 +275,35 @@ function placePillars(floor) {
   const n = DUNGEON.size;
   for (let y = 2; y < n - 2; y++) for (let x = 2; x < n - 2; x++) {
     if (grid[y][x] !== MAP.WALL || Math.random() > 0.08) continue;
-    const across = [[x - 1, y, x + 1, y, x, y - 1, x, y + 1], [x, y - 1, x, y + 1, x - 1, y, x + 1, y]].some(([ax, ay, bx, by, cx, cy, dx, dy]) =>
+    const across = [[x - 1, y, x + 1, y, x, y - 1, x, y + 1], [x, y - 1, x, y + 1, x - 1, y, x + 1, y]].findIndex(([ax, ay, bx, by, cx, cy, dx, dy]) =>
       grid[ay][ax] === MAP.FLOOR && grid[by][bx] === MAP.FLOOR && grid[cy][cx] === MAP.WALL && grid[dy][dx] === MAP.WALL
       && !roomAt(floor, ax, ay) && !roomAt(floor, bx, by));
     const crowded = STEP.some(([dx, dy]) => grid[y + dy * 2] && grid[y + dy * 2][x + dx * 2] === MAP.PILLAR);
-    if (across && !crowded) grid[y][x] = MAP.PILLAR;
+    if (across < 0 || crowded) continue;
+    grid[y][x] = MAP.PILLAR;
+    floor.pillars.push({ kind: pick(WALL_GAP_KINDS), axis: across === 0 ? 'x' : 'y', x, y, rx: x, ry: y });
   }
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (grid[y][x] === MAP.PILLAR) floor.pillars.push({ kind: 'pillar', x, y, rx: x, ry: y });
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    if (grid[y][x] === MAP.PILLAR && !floor.pillars.some(p => p.x === x && p.y === y)) floor.pillars.push({ kind: 'pillar', x, y, rx: x, ry: y });
+  }
 }
+
+/** The barred window, rubble or arch in the wall at (x, y) on a floor, if there is one. */
+const wallGapCache = new WeakMap();
+function wallGapAt(floor, x, y) {
+  let byCell = wallGapCache.get(floor.pillars);
+  if (!byCell) {
+    byCell = new Map(floor.pillars.filter(p => WALL_GAP_KINDS.includes(p.kind) && (p.axis === 'x' || p.axis === 'y')).map(p => [p.y * DUNGEON.size + p.x, p]));
+    wallGapCache.set(floor.pillars, byCell);
+  }
+  return byCell.get(y * DUNGEON.size + x) || null;
+}
+
+const WALL_GAP_BUMP = {
+  bars: 'Iron bars are set into the wall. You can see the passage beyond, but not squeeze through.',
+  rubble: 'The wall has caved in here, but the rubble is piled too high and loose to climb.',
+  arch: 'An old arch, bricked up to the waist and crumbling. Too narrow and unsteady to climb through.',
+};
 
 /** Solid wall tiles (a door must have one of these on each side). */
 const isWallTile = t => t === MAP.WALL || t === MAP.MOSSY || t === MAP.DARK;
@@ -794,6 +818,7 @@ function exploreCommand(command) {
     else if (tile === MAP.DOOR) openDoor(nx, ny);
     else if (tile === MAP.LOCKED) tryUnlock(nx, ny);
     else if (tile === MAP.GATE) { explorer.bump = 1; Sound.play('bump'); showMessage('An iron portcullis blocks the way. A lever somewhere on this floor raises it.'); Tutorial.trigger('locked'); }
+    else if (tile === MAP.PILLAR && wallGapAt(dungeon, nx, ny)) { explorer.bump = 1; Sound.play('bump'); showMessage(WALL_GAP_BUMP[wallGapAt(dungeon, nx, ny).kind]); }
     else { explorer.bump = 1; Sound.play('bump'); }
     return null;
   }
@@ -1082,7 +1107,7 @@ function launchEncounter() {
   return startBattle({
     label: `Depth ${dungeon.depth} · ${groupName(group)}`,
     enemies: group.enemies,
-    boss: group.boss ? { type: group.bossType || 'ogre', cell: { c: 9, r: 3 }, hp: bossHp(dungeon.depth, group.bossType || 'ogre') } : null,
+    boss: group.boss ? { type: group.bossType || 'ogre', cell: BOSS_CELL, hp: bossHp(dungeon.depth, group.bossType || 'ogre') } : null,
     terrain: 'room',                             // open, even when met in a corridor (corridor fights were too cramped)
     map: null,                                   // battles use the open arena layouts (traced maze maps were too cramped)
     theme: dungeon.theme,
@@ -1121,7 +1146,7 @@ function traceBattleMap([fx, fy], enemyCount) {
 
   const dungeonCellOf = cell => {
     const u = Math.floor((cell.c - 1) / BATTLE_SCALE.forward + 0.5);
-    const v = Math.floor((cell.r + (cell.c & 1) * 0.5 - 4.25) / BATTLE_SCALE.side + 0.5);
+    const v = Math.floor((cell.r + (cell.c & 1) * 0.5 - (Hex.rows - 1) / 2 - 0.25) / BATTLE_SCALE.side + 0.5);
     return { x: from.x + fx * u + sx * v, y: from.y + fy * u + sy * v };
   };
   const tiles = Array.from({ length: Hex.rows }, (_, r) => Array.from({ length: Hex.cols }, (_, c) => {
@@ -1139,7 +1164,8 @@ function traceBattleMap([fx, fy], enemyCount) {
   }
 
   // Keep only floor the party can actually reach; walled-off bits become rock.
-  const start = [{ c: 1, r: 4 }, { c: 0, r: 4 }, { c: 1, r: 3 }, { c: 0, r: 3 }].find(c => tiles[c.r][c.c] === TILE.FLOOR);
+  const mid = Math.floor((Hex.rows - 1) / 2);
+  const start = [{ c: 1, r: mid }, { c: 0, r: mid }, { c: 1, r: mid - 1 }, { c: 0, r: mid - 1 }].find(c => tiles[c.r][c.c] === TILE.FLOOR);
   if (!start) return null;
   const reach = hexDistances(tiles, start);
   for (const cell of Hex.all) if (tiles[cell.r][cell.c] === TILE.FLOOR && reach.get(Hex.key(cell)) === undefined) tiles[cell.r][cell.c] = TILE.WALL;
@@ -1177,7 +1203,7 @@ function hexDistances(tiles, start) {
 }
 
 /** Theme hazards: rubble or pits (kept from cutting the map in two), pools of water, lava. */
-function addBattleHazards(tiles, theme, reserved, start, maxC = 9, minC = 2) {
+function addBattleHazards(tiles, theme, reserved, start, maxC = Hex.cols - 3, minC = 2) {
   const free = Hex.all.filter(cell => tiles[cell.r][cell.c] === TILE.FLOOR && cell.c >= minC && cell.c <= maxC && !reserved.some(r => Hex.same(r, cell)));
   const kind = { rubble: TILE.WALL, pits: TILE.PIT, water: TILE.WATER, lava: TILE.LAVA }[theme.hazard];
   const patches = theme.hazard ? randInt(2, 4) : randInt(0, 2);

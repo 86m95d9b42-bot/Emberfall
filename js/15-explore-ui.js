@@ -344,7 +344,7 @@ function drawPartyMap(ox, oy, s, x0, y0, x1, y1, now, bg) {
   const xa = Math.max(0, x0), ya = Math.max(0, y0), xb = Math.min(n - 1, x1), yb = Math.min(n - 1, y1);
   const seen = (x, y) => inMap(x, y) && !!dungeon.explored[cellKey({ x, y })];
   const passable = t => t === MAP.FLOOR || t === MAP.PILLAR || t === MAP.DOOR || t === MAP.LOCKED || t === MAP.GATE;
-  const open = (x, y) => inMap(x, y) && passable(grid[y][x]);
+  const open = (x, y) => inMap(x, y) && passable(grid[y][x]) && !(grid[y][x] === MAP.PILLAR && wallGapAt(dungeon, x, y));   // bars, rubble and arches show as wall
 
   ctx.save();
   ctx.translate(ox, oy);                                                  // patterns move with the map
@@ -381,7 +381,7 @@ function drawPartyMap(ox, oy, s, x0, y0, x1, y1, now, bg) {
     const tile = grid[y][x], key = cellKey({ x, y }), door = dungeon.doors.get(key);
     if (tile === MAP.DOOR || tile === MAP.LOCKED || tile === MAP.GATE) drawDoorwayAt(tile, door, x * s + s / 2, y * s + s / 2, s, false, doorwayAxis(x, y));
     else if (tile === MAP.FLOOR && door && s >= 8) drawDoorwayAt(tile, door, x * s + s / 2, y * s + s / 2, s, true, doorwayAxis(x, y));
-    else if (tile === MAP.PILLAR) drawMapIcon('pillar', x * s + s / 2, y * s + s / 2, s);
+    else if (tile === MAP.PILLAR && !wallGapAt(dungeon, x, y)) drawMapIcon('pillar', x * s + s / 2, y * s + s / 2, s);
     else if (tile === MAP.SECRET && dungeon.spotted.has(key)) {          // a cracked wall the party has noticed
       ctx.fillStyle = 'rgba(122,63,176,.85)'; ctx.fillRect(x * s + s * 0.2, y * s + s * 0.2, s * 0.6, s * 0.6);
       ctx.strokeStyle = PARCH.ink; ctx.lineWidth = 1; ctx.strokeRect(x * s + s * 0.2, y * s + s * 0.2, s * 0.6, s * 0.6);
