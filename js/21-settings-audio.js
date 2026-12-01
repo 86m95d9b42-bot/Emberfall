@@ -711,8 +711,8 @@ const DRONES = {
 const MELODIC = Object.keys(INSTRUMENTS), KITS = Object.keys(DRUM_KITS);
 const MIX_PARTS = {
   town: [
-    { id: 'melody', name: 'Melody (first half)', kind: 'melodic', type: 'lute' },
-    { id: 'melody2', name: 'Melody (second half)', kind: 'melodic', type: 'flute' },
+    { id: 'melody', name: 'Melody (verses)', kind: 'melodic', type: 'lute' },
+    { id: 'melody2', name: 'Melody (chorus)', kind: 'melodic', type: 'flute' },
     { id: 'harmony', name: 'Held harmony', kind: 'melodic', type: 'flute' },
     { id: 'bass', name: 'Bass', kind: 'melodic', type: 'guitar' },
     { id: 'chords', name: 'Chord strum', kind: 'melodic', type: 'guitar' },
@@ -776,6 +776,13 @@ const TAVERN = {
       65, 69, 72, 74, 72, 69, 67, 72, 76, 74, 72, 71, 72, 69, 65, 64, 62, 61, 62, 0, 0, 62, 0, -1],
   B: [74, 72, 69, 72, 69, 65, 67, 69, 71, 72, 0, 67, 69, 65, 62, 65, 69, 72, 76, 0, 74, 72, 0, 0,
       77, 76, 74, 72, 74, 76, 72, 71, 69, 67, 69, 71, 69, 67, 65, 64, 65, 61, 62, 0, 0, 0, 0, -1],
+  // C: a brighter interlude in F major, ending on A major to lead back home
+  chordsC: [[41, 48, [57, 60, 65]], [36, 43, [60, 64, 67]], [38, 45, [62, 65, 69]], [45, 40, [57, 60, 64]],
+            [34, 41, [58, 62, 65]], [41, 48, [57, 60, 65]], [43, 38, [59, 62, 67]], [45, 40, [57, 61, 64]]],
+  C: [69, 0, 72, 77, 0, 76, 72, 0, 67, 64, 0, 67, 69, 0, 74, 72, 0, 69, 72, 71, 69, 64, 0, 0,
+      65, 0, 70, 74, 0, 72, 69, 0, 72, 77, 0, 76, 74, 0, 71, 67, 69, 71, 73, 0, 0, 69, 0, -1],
+  // the order of the 8-bar sections: A (lute), B (flute), C (lute), A again with lute and flute together
+  form: ['A', 'B', 'C', 'A2'],
 };
 
 /** How many eighth-notes a melody note lasts (until the next note). */
@@ -785,13 +792,15 @@ const MUSIC = {
   town: {
     stepTime: 0.19,
     play(step, t, m) {
-      const bar = Math.floor(step / 6) % 16, beat = step % 6, half = bar < 8 ? 'A' : 'B';
-      const [root, fifth, chord] = TAVERN.chords[bar % 8];
-      const i = (bar % 8) * 6 + beat, note = TAVERN[half][i], len = heldFor(TAVERN[half], i) * 0.19;
+      const bar = Math.floor(step / 6) % (TAVERN.form.length * 8), beat = step % 6;
+      const section = TAVERN.form[Math.floor(bar / 8)], line = TAVERN[section === 'A2' ? 'A' : section];
+      const [root, fifth, chord] = (section === 'C' ? TAVERN.chordsC : TAVERN.chords)[bar % 8];
+      const i = (bar % 8) * 6 + beat, note = line[i], len = heldFor(line, i) * 0.19;
       if (note > 0) {
-        if (half === 'A') m.part('melody', t, note, { gain: 0.2, len, rev: 0.25, pan: 0.15 });
-        else m.part('melody2', t, note + 12, { gain: 0.2, len: Math.max(0.3, len), rev: 0.25, pan: 0.15 });
+        if (section !== 'B') m.part('melody', t, note, { gain: section === 'A2' ? 0.16 : 0.2, len, rev: 0.25, pan: 0.15 });
+        if (section === 'B' || section === 'A2') m.part('melody2', t, note + 12, { gain: section === 'A2' ? 0.15 : 0.2, len: Math.max(0.3, len), rev: 0.25, pan: section === 'A2' ? -0.15 : 0.15 });
       }
+      const half = section === 'B' ? 'B' : 'A';
       if (beat === 0) m.part('bass', t, root, { gain: 0.27, len: 0.57, rev: 0.15, pan: -0.1 });
       if (beat === 3) m.part('bass', t, fifth, { gain: 0.2, len: 0.57, rev: 0.15, pan: -0.1 });
       if (beat === 0 || beat === 3) chord.forEach((c, k) => m.part('chords', t + k * 0.018, c - 12, { gain: 0.073, len: 0.57, rev: 0.25, pan: -0.3 }));
@@ -822,28 +831,135 @@ const MUSIC = {
   boss: { stepTime: 60 / 150 / 4, play: (step, t, m) => battleStep(step, t, m, true) },
 };
 
-/** Battle music: taiko and war drums, plucked low strings, a string section and horn calls, in D minor. */
+/* Battle and boss songs: 32 bars each, in four 8-bar sections that loop as A B C D.
+   A: the main groove.  B: a horn melody over new chords.  C: a quiet build-up that swells into
+   D: the climax, with the full kit and the main theme on horns.
+   Each bar has a bass root and a chord quality (m minor, M major, d diminished); melodies are
+   lists of [sixteenth in the bar, midi note, length in sixteenths], keyed by bar number. */
+const CHORD_Q = { m: [0, 3, 7], M: [0, 4, 7], d: [0, 3, 6] };
+const BATTLE_SONG = {
+  //        A: Dm Bb C A  Dm Bb Gm A        B: Gm Dm Bb A  Gm Dm Eb A       C: Dm Dm Bb Bb Gm Gm A A        D = A
+  roots: [38, 34, 36, 33, 38, 34, 31, 33,  31, 38, 34, 33, 31, 38, 39, 33,  38, 38, 34, 34, 31, 31, 33, 33,  38, 34, 36, 33, 38, 34, 31, 33],
+  quals: 'mMMMmMmM' + 'mmMMmmMM' + 'mmMMmmMM' + 'mMMMmMmM',
+  lead: {
+    8: [[0, 67, 6], [6, 70, 2], [8, 74, 8]],
+    9: [[0, 72, 4], [4, 70, 4], [8, 69, 8]],
+    10: [[0, 70, 6], [6, 69, 2], [8, 67, 4], [12, 65, 4]],
+    11: [[0, 69, 4], [4, 67, 2], [6, 65, 2], [8, 64, 8]],
+    12: [[0, 67, 6], [6, 70, 2], [8, 74, 4], [12, 77, 4]],
+    13: [[0, 77, 6], [6, 76, 2], [8, 74, 8]],
+    14: [[0, 75, 6], [6, 74, 2], [8, 72, 4], [12, 70, 4]],
+    15: [[0, 69, 12], [12, 73, 4]],
+    22: [[0, 57, 16]], 23: [[0, 57, 8], [8, 61, 8]],
+    24: [[0, 74, 6], [6, 72, 2], [8, 74, 4], [12, 77, 4]],
+    25: [[0, 74, 8], [8, 70, 4], [12, 72, 4]],
+    26: [[0, 72, 6], [6, 70, 2], [8, 72, 4], [12, 76, 4]],
+    27: [[0, 73, 8], [8, 69, 8]],
+    28: [[0, 74, 6], [6, 72, 2], [8, 74, 4], [12, 77, 4]],
+    29: [[0, 79, 6], [6, 77, 2], [8, 74, 8]],
+    30: [[0, 74, 4], [4, 72, 4], [8, 70, 4], [12, 67, 4]],
+    31: [[0, 69, 6], [6, 73, 2], [8, 76, 8]],
+  },
+  flute: {
+    1: [[0, 74, 2], [2, 72, 2], [4, 70, 2], [6, 69, 4]],
+    5: [[0, 62, 2], [2, 65, 2], [4, 70, 2], [6, 74, 4]],
+    9: [[12, 81, 1], [13, 79, 1], [14, 77, 2]],
+    11: [[12, 76, 1], [13, 73, 1], [14, 69, 2]],
+    13: [[12, 81, 1], [13, 79, 1], [14, 77, 2]],
+    16: [[0, 74, 16]], 17: [[0, 72, 8], [8, 69, 8]], 18: [[0, 70, 16]], 19: [[0, 69, 8], [8, 65, 8]],
+    20: [[0, 67, 16]], 21: [[0, 70, 8], [8, 74, 8]], 22: [[0, 73, 16]], 23: [[0, 76, 16]],
+    28: [[0, 86, 6], [6, 84, 2], [8, 86, 4], [12, 89, 4]],
+    29: [[0, 91, 6], [6, 89, 2], [8, 86, 8]],
+    30: [[0, 86, 4], [4, 84, 4], [8, 82, 4], [12, 79, 4]],
+    31: [[0, 81, 6], [6, 85, 2], [8, 88, 8]],
+  },
+};
+const BOSS_SONG = {
+  //        A: D Eb D C#dim  D Eb Bb A      B: Bb A Gm A  Bb Gm Eb A        C: Dm Dm Eb Eb Cm Cm C#dim x2   D = A
+  roots: [38, 39, 38, 37, 38, 39, 34, 33,  34, 33, 31, 33, 34, 31, 39, 33,  38, 38, 39, 39, 36, 36, 37, 37,  38, 39, 38, 37, 38, 39, 34, 33],
+  quals: 'mMmdmMMM' + 'MMmMMmMM' + 'mmMMmmdd' + 'mMmdmMMM',
+  lead: {
+    8: [[0, 62, 4], [4, 65, 4], [8, 70, 8]],
+    9: [[0, 69, 6], [6, 70, 2], [8, 69, 4], [12, 64, 4]],
+    10: [[0, 67, 4], [4, 70, 4], [8, 74, 6], [14, 75, 2]],
+    11: [[0, 73, 8], [8, 69, 8]],
+    12: [[0, 70, 4], [4, 74, 4], [8, 77, 8]],
+    13: [[0, 79, 6], [6, 77, 2], [8, 74, 8]],
+    14: [[0, 75, 6], [6, 74, 2], [8, 70, 4], [12, 67, 4]],
+    15: [[0, 69, 4], [4, 70, 4], [8, 73, 8]],
+    16: [[0, 50, 16]], 18: [[0, 51, 16]], 20: [[0, 48, 16]], 22: [[0, 49, 16]], 23: [[0, 49, 8], [8, 52, 4], [12, 55, 4]],
+    24: [[0, 74, 4], [4, 77, 4], [8, 81, 6], [14, 80, 2]],
+    25: [[0, 79, 8], [8, 75, 4], [12, 79, 4]],
+    26: [[0, 77, 6], [6, 76, 2], [8, 74, 8]],
+    27: [[0, 73, 8], [8, 76, 4], [12, 79, 4]],
+    28: [[0, 74, 4], [4, 77, 4], [8, 81, 6], [14, 82, 2]],
+    29: [[0, 82, 8], [8, 79, 4], [12, 75, 4]],
+    30: [[0, 77, 6], [6, 74, 2], [8, 70, 8]],
+    31: [[0, 69, 4], [4, 70, 4], [8, 73, 4], [12, 76, 4]],
+  },
+  flute: {},
+};
+
+/** Play the notes of a melody that start on this sixteenth. */
+function melodyAt(m, id, line, s, t, sixteenth, opts) {
+  for (const [p, n, l] of line || []) if (p === s) m.part(id, t, n, { ...opts, len: l * sixteenth * 0.95 });
+}
+
+/** Battle music: taiko and war drums, plucked low strings, a string section, horns and flute, in D minor. */
 function battleStep(step, t, m, boss) {
-  const s = step % 16, bar = Math.floor(step / 16) % 4, sixteenth = MUSIC[boss ? 'boss' : 'battle'].stepTime;
-  const roots = boss ? [38, 39, 38, 37] : [38, 34, 36, 33];         // Dm Bb C A  /  boss: D Eb D C#
-  const root = roots[bar];
-  if (s === 0 || s === 10 || (boss && s === 6)) m.hit('drumBig', t, 'low', { gain: 0.4, dur: 0.85, rev: 0.4 });
-  if (s === 4 || s === 12) m.hit('drumBack', t, 'mid', { gain: 0.26, dur: 0.5, rev: 0.3, pan: -0.15 });
-  if (s === 14 && (bar === 3 || boss)) m.hit('drumFill', t, 'high', { gain: 0.2, dur: 0.3, rev: 0.3, pan: 0.25 });
-  if (s === 15 && bar === 3) m.hit('drumFill', t, 'mid', { gain: 0.24, dur: 0.35, rev: 0.3, pan: -0.25 });
-  if (boss && (s === 7 || s === 11)) m.hit('drumTaps', t, 'low', { gain: 0.08, dur: 0.24, rev: 0.2, pan: 0.3 });
-  if (s % 2 === 0) {
-    const n = root + ([0, 0, 12, 0, 7, 0, 12, 10][s / 2]);
-    m.part('bass', t, n, { gain: 0.18, len: sixteenth * 2, rev: 0.25 });
-    const sv = m.level('sub');
-    if (sv && s % 8 === 0) m.note(t, 'tone', root - 12, { type: 'sine', dur: 0.5, gain: 0.07 * sv, rev: 0.05 });
+  const song = boss ? BOSS_SONG : BATTLE_SONG, sixteenth = MUSIC[boss ? 'boss' : 'battle'].stepTime;
+  const s = step % 16, bar = Math.floor(step / 16) % song.roots.length, b8 = bar % 8, sec = 'ABCD'[Math.floor(bar / 8)];
+  const root = song.roots[bar], chord = CHORD_Q[song.quals[bar]], last = b8 === 7;
+  const big = (g = 0.4) => m.hit('drumBig', t, 'low', { gain: g, dur: 0.85, rev: 0.4 });
+  const back = (g = 0.26) => m.hit('drumBack', t, 'mid', { gain: g, dur: 0.5, rev: 0.3, pan: -0.15 });
+  const fill = (role, g) => m.hit('drumFill', t, role, { gain: g, dur: 0.3, rev: 0.3, pan: role === 'high' ? 0.25 : -0.25 });
+  const sv = m.level('sub');
+
+  if (sec === 'C') {
+    // the build-up: sparse drums that gather, a pedal bass, and a roll into the climax
+    if (boss) {
+      if (s === 0) big(0.42);
+      if (s === 8) back(0.3);
+      m.hit('drumTaps', t, s % 4 === 0 ? 'mid' : 'high', { gain: 0.025 + b8 * 0.006, dur: 0.15, rev: 0.2, pan: 0.3 });
+    } else {
+      if (s === 0 || (b8 >= 4 && s === 8)) big(0.34);
+      if (b8 >= 4 && (s === 4 || s === 12)) back(0.18);
+      if (b8 === 6 && s % 4 === 2) fill('high', 0.1);
+    }
+    if (last && s >= 8) fill(s % 2 ? 'mid' : 'high', 0.08 + (s - 8) * 0.025);
+    if (boss ? s % 4 === 0 : s % 2 === 0) m.part('bass', t, root + (boss || s % 4 === 0 ? 0 : 12), { gain: boss ? 0.2 : 0.14, len: sixteenth * (boss ? 4 : 2), rev: 0.3 });
+    if (sv && s === 0) m.note(t, 'tone', root - 12, { type: 'sine', dur: 1.4, gain: 0.07 * sv, rev: 0.05 });
+    if (boss) {
+      if (s === 0) for (const iv of [...chord, 12]) m.part('chords', t, root + 24 + iv, { gain: 0.22, len: sixteenth * 16, rev: 0.5 });
+    } else if (s % (b8 < 4 ? 4 : 2) === 0) {
+      for (const iv of chord) m.part('chords', t, root + 24 + iv, { gain: 0.06 + b8 * 0.012, len: sixteenth * 1.5, rev: 0.35 });
+    }
+  } else {
+    const climax = sec === 'D';
+    if (s === 0 || s === 10 || (boss && s === 6) || (climax && s === 3)) big();
+    if (s === 4 || s === 12) back();
+    if (sec === 'B' && s === 15) back(0.12);
+    if (s === 14 && (b8 === 3 || last || boss)) fill('high', 0.2);
+    if (s === 15 && (b8 === 3 || last)) fill('mid', 0.24);
+    if (climax && last && s >= 8 && s < 14) fill(s % 2 ? 'mid' : 'high', 0.12 + (s - 8) * 0.02);
+    if (boss && (s === 7 || s === 11 || (climax && s % 2 === 1))) m.hit('drumTaps', t, 'low', { gain: 0.08, dur: 0.24, rev: 0.2, pan: 0.3 });
+
+    // bass: eighth notes (sixteenths in the boss climax), shaped to the chord
+    const pattern = sec === 'B' ? [0, 0, 7, 0, 12, 0, 7, 0] : [0, 0, 12, 0, 7, 0, 12, 10];
+    if (s % 2 === 0 || (boss && climax)) {
+      const iv = pattern[Math.floor(s / 2)];
+      m.part('bass', t, root + (iv === 7 ? chord[2] : iv), { gain: s % 2 ? 0.12 : 0.18, len: sixteenth * (boss && climax ? 1 : 2), rev: 0.25 });
+      if (sv && s % 8 === 0) m.note(t, 'tone', root - 12, { type: 'sine', dur: 0.5, gain: 0.07 * sv, rev: 0.05 });
+    }
+    if (s === 0 || (boss && climax && s === 8)) {
+      for (const iv of [...chord, 12]) m.part('chords', t, root + 24 + iv, { gain: 0.2, len: sixteenth * (s ? 8 : 16), rev: 0.4 });
+    }
+    // horn stabs on the turnaround bars of the main groove
+    if (sec === 'A' && (b8 === 3 || last) && (s === 6 || s === 14)) for (const iv of [0, 7]) m.part('horns', t, root + 24 + iv, { gain: 0.2, len: 0.7, rev: 0.35 });
   }
-  if (s === 0) {
-    const third = boss || bar !== 3 ? 3 : 4;
-    for (const iv of [0, third, 7, 12]) m.part('chords', t, root + 24 + iv, { gain: 0.2, len: sixteenth * 16, rev: 0.4 });
-  }
-  if (bar === 3 && (s === 6 || s === 14)) for (const iv of [0, 7]) m.part('horns', t, root + 24 + iv, { gain: 0.2, len: 0.7, rev: 0.35 });
-  if (!boss && bar === 1 && s === 0) [74, 72, 70, 69].forEach((n, i) => m.part('flute', t + i * 0.22, n, { gain: 0.117, len: 0.3, rev: 0.4, pan: 0.25 }));
+
+  melodyAt(m, 'horns', song.lead[bar], s, t, sixteenth, { gain: 0.2, rev: 0.35, pan: 0.1 });
+  if (!boss) melodyAt(m, 'flute', song.flute[bar], s, t, sixteenth, { gain: 0.117, rev: 0.4, pan: 0.25 });
 }
 
 /* ---- the Music Mixer: pick a track, then change each part's instrument and volume ---- */
