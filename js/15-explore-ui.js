@@ -153,7 +153,7 @@ function drawExplorePanel(now) {
     ctx.save();
     ctx.globalAlpha = fallen ? 0.35 : 1;
     ctx.translate(x + 34, rowY + 42); ctx.scale(0.72, 0.72);
-    drawFigure(ctx, LOOKS[hero.cls], { walk: 0, breathe: Math.sin(now / 400 + i) * 0.6, swing: 0 });
+    drawFigure(ctx, LOOKS[hero.cls], { walk: 0, breathe: Math.sin(now / 400 + i) * 0.6, swing: 0, t: now / 1000, seed: i + 1 });
     ctx.restore();
     drawText(`${hero.name} · Lv ${hero.level}`, x + 62, rowY + 18, { size: 14, color: fallen ? COLOR.muted : '#fff', weight: 700 });
     drawText(fallen ? 'Fallen' : `${hero.hp} / ${hero.maxHp}`, x + w - 16, rowY + 18,

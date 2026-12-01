@@ -383,7 +383,7 @@ function drawTownFolk(now) {
     ctx.save();
     ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.ellipse(f.x, f.y, 10 * f.size, 3.5 * f.size, 0, 0, TAU); ctx.fill();
     ctx.translate(f.x, f.y); ctx.scale(f.size * f.dir, f.size);
-    drawFigure(ctx, FOLK_LOOKS[f.look], { walk: walking ? Math.sin(now / 70 + f.x) * 3 : 0, breathe: Math.sin(now / 400 + f.y) * 0.6, swing: 0 });
+    drawFigure(ctx, FOLK_LOOKS[f.look], { walk: walking ? Math.sin(now / 70 + f.x) * 3 : 0, breathe: Math.sin(now / 400 + f.y) * 0.6, swing: 0, t: now / 1000, seed: f.x * 0.37 + f.y });
     ctx.restore();
   }
 }
@@ -455,7 +455,7 @@ function drawTownHud(now) {
     if (!hero) { drawText('Empty slot · recruit at the Guild', x + 6, 614, { size: 11, color: COLOR.faint, weight: 500 }); continue; }
     UI.area({ x, y: 580, w: 172, h: 58 }, { onClick: () => openSheet(hero.id), tip: { title: `${hero.name}`, body: 'Click to see stats and gear.' } });
     const fallen = hero.hp <= 0;
-    ctx.save(); ctx.globalAlpha = fallen ? 0.35 : 1; ctx.translate(x + 18, 630); ctx.scale(0.62, 0.62); drawFigure(ctx, LOOKS[hero.cls]); ctx.restore();
+    ctx.save(); ctx.globalAlpha = fallen ? 0.35 : 1; ctx.translate(x + 18, 630); ctx.scale(0.62, 0.62); drawFigure(ctx, LOOKS[hero.cls], fallen ? undefined : idlePose(performance.now(), x * 0.13)); ctx.restore();
     drawText(`${hero.name}`, x + 40, 598, { size: 13, color: fallen ? COLOR.muted : '#fff', weight: 700 });
     const ready = canTrain(hero) || pendingPerk(hero);
     drawText(`Lv ${hero.level}${ready ? ' ▲' : ''}`, x + 162, 598, { size: 11, color: ready ? COLOR.gold : COLOR.muted, align: 'right' });

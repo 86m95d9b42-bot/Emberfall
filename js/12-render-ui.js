@@ -65,7 +65,7 @@ function drawPortrait(unit, x, y, radius, { dim = false, active = false } = {}) 
     const top = zoom < 1 ? -radius * 0.55 : -radius * 0.92;          // zoomed-out creatures sit in the middle
     ctx.translate(x - (fit.dx || 0) * scale * facing, y + top + height * scale + (fit.dy || 0) * scale);
     ctx.scale(scale * facing, scale);
-    try { drawFigure(ctx, look); } catch (e) { /* a missing figure must not break the header */ }
+    try { drawFigure(ctx, look, idlePose(performance.now(), unit.id || 0)); } catch (e) { /* a missing figure must not break the header */ }
     ctx.restore();
   } else {
     drawText(unit.name[0], x, y + 5, { size: 15, color: '#fff', align: 'center', weight: 800 });
@@ -112,7 +112,7 @@ function drawMenu(now) {
     ctx.save();
     ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.beginPath(); ctx.ellipse(x, y + 32, 16, 5, 0, 0, TAU); ctx.fill();
     ctx.translate(x, y + 32); ctx.scale(1.3, 1.3);
-    drawFigure(ctx, LOOKS[type], { walk: 0, breathe: Math.sin(now / 400 + i) * 0.8, swing: 0 });
+    drawFigure(ctx, LOOKS[type], { walk: 0, breathe: Math.sin(now / 400 + i) * 0.8, swing: 0, t: now / 1000, seed: i });
     ctx.restore();
     drawText(UNIT_TYPES[type].name, x, y + 52, { size: 11, color: '#cfc8de', align: 'center' });
   });

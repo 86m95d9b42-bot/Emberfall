@@ -118,7 +118,7 @@ function drawFacility(now) {
   for (let i = 0; i < 6; i++) { ctx.fillStyle = 'rgba(0,0,0,.12)'; ctx.fillRect(a.x, 250 + i * 30, a.w, 1); }    // back wall planks
   ctx.translate(a.x + a.w / 2 + 6, 446);
   ctx.scale(3.1, 3.1);
-  drawFigure(ctx, KEEPER_LOOKS[f.keeper], { walk: 0, breathe: Math.sin(now / 500) * 0.8, swing: 0 });
+  drawFigure(ctx, KEEPER_LOOKS[f.keeper], { walk: 0, breathe: Math.sin(now / 500) * 0.8, swing: 0, t: now / 1000, seed: 7 });
   ctx.restore();
   // counter
   const wood = ctx.createLinearGradient(0, 430, 0, 500); wood.addColorStop(0, '#7a4e2a'); wood.addColorStop(1, '#4a2e18');
@@ -210,7 +210,7 @@ function drawSheet(now) {
   softGlow(ctx, 230, 270, 90, `${def.color}40`);
   ctx.translate(232, 330); ctx.scale(2.5, 2.5);
   ctx.globalAlpha = hero.hp > 0 ? 1 : 0.4;
-  drawFigure(ctx, LOOKS[hero.cls], { walk: 0, breathe: Math.sin(now / 450) * 0.8, swing: 0 });
+  drawFigure(ctx, LOOKS[hero.cls], { walk: 0, breathe: Math.sin(now / 450) * 0.8, swing: 0, t: now / 1000, seed: 3 });
   ctx.restore();
   roundRectPath(ctx, 60, 166, 270, 172, 10); ctx.strokeStyle = '#3a3248'; ctx.lineWidth = 1.5; ctx.stroke();
   drawText(hero.name, 74, 192, { size: 19, color: '#fff', weight: 800 });
@@ -343,7 +343,7 @@ function drawHeroPicker(y, x0 = SHOP.contentX) {
       kind: hero === sel ? 'active' : 'normal', onClick: () => { town.heroSel = hero.id; },
       tip: { title: `${hero.name} · Level ${hero.level} ${className(hero)}`, body: `${active ? 'In the party' : 'In reserve'}. Weapon: ${itemOf(hero.equipment.weapon).name}. Armour: ${itemOf(hero.equipment.armor).name}.${hero.equipment.trinket ? ` Trinket: ${itemOf(hero.equipment.trinket).name}.` : ''}` },
     });
-    ctx.save(); ctx.translate(rect.x + 14, rect.y + 33); ctx.scale(0.5, 0.5); drawFigure(ctx, LOOKS[hero.cls]); ctx.restore();
+    ctx.save(); ctx.translate(rect.x + 14, rect.y + 33); ctx.scale(0.5, 0.5); drawFigure(ctx, LOOKS[hero.cls], idlePose(performance.now(), rect.y * 0.07)); ctx.restore();
     drawText(hero.name.length > 7 ? hero.name.slice(0, 6) + '…' : hero.name, rect.x + 28, rect.y + 16, { size: 11, color: '#fff', weight: 700 });
     drawText(active ? className(hero).slice(0, 7) : 'reserve', rect.x + 28, rect.y + 29, { size: 9.5, color: active ? COLOR.muted : '#c8a060', weight: 600 });
   });
@@ -367,7 +367,7 @@ function buyButton(hero, id, y, lines, rowH = 54) {
 
 /** Mini figure, name and class line used by the roster-style rows. */
 function drawHeroLine(hero, x, y, size = 0.95) {
-  ctx.save(); ctx.globalAlpha = hero.hp > 0 ? 1 : 0.4; ctx.translate(x + 30, y); ctx.scale(size, size); drawFigure(ctx, LOOKS[hero.cls]); ctx.restore();
+  ctx.save(); ctx.globalAlpha = hero.hp > 0 ? 1 : 0.4; ctx.translate(x + 30, y); ctx.scale(size, size); drawFigure(ctx, LOOKS[hero.cls], hero.hp > 0 ? idlePose(performance.now(), y * 0.05) : undefined); ctx.restore();
 }
 
 const FACILITY_VIEWS = {
@@ -672,7 +672,7 @@ function drawPartyCards(y) {
     }
     const fallen = hero.hp <= 0;
     softGlow(ctx, x + 75, y + 90, 60, fallen ? 'rgba(120,40,40,.25)' : 'rgba(255,200,120,.12)');
-    ctx.save(); ctx.globalAlpha = fallen ? 0.35 : 1; ctx.translate(x + 75, y + 116); ctx.scale(1.4, 1.4); drawFigure(ctx, LOOKS[hero.cls]); ctx.restore();
+    ctx.save(); ctx.globalAlpha = fallen ? 0.35 : 1; ctx.translate(x + 75, y + 116); ctx.scale(1.4, 1.4); drawFigure(ctx, LOOKS[hero.cls], fallen ? undefined : idlePose(performance.now(), x * 0.11)); ctx.restore();
     drawText(hero.name, x + 75, y + 138, { size: 14, color: '#fff', align: 'center', weight: 800 });
     const frac = hero.hp / hero.maxHp;
     ctx.fillStyle = '#000'; ctx.fillRect(x + 14, y + 146, 122, 7);
@@ -697,7 +697,7 @@ function drawVictory(now) {
     const x = cx + (i - (v.heroes.length - 1) / 2) * 170, y = 300;
     softGlow(ctx, x, y - 40, 60, `${UNIT_TYPES[h.cls].color}30`);
     ctx.save(); ctx.translate(x, y); ctx.scale(1.8, 1.8);
-    drawFigure(ctx, LOOKS[h.cls], { walk: 0, breathe: Math.sin(now / 420 + i) * 0.8, swing: Math.max(0, Math.sin(now / 700 + i * 1.7)) * 0.5 });
+    drawFigure(ctx, LOOKS[h.cls], { walk: 0, breathe: Math.sin(now / 420 + i) * 0.8, swing: Math.max(0, Math.sin(now / 700 + i * 1.7)) * 0.5, t: now / 1000, seed: i });
     ctx.restore();
     drawText(h.name, x, y + 26, { size: 16, color: '#fff', align: 'center', weight: 800 });
     drawText(`${UNIT_TYPES[h.cls].name} · level ${h.level}`, x, y + 44, { size: 12, color: UNIT_TYPES[h.cls].color, align: 'center', weight: 700 });
@@ -766,7 +766,7 @@ function drawCreate(now) {
     ctx.strokeStyle = hover ? def.color : '#2f2742'; ctx.lineWidth = hover ? 2 : 1.2; ctx.stroke();
     softGlow(ctx, rect.x + 75, rect.y + 70, 52, `${def.color}30`);
     ctx.save(); ctx.globalAlpha = full ? 0.5 : 1; ctx.translate(rect.x + 75, rect.y + 104); ctx.scale(1.45, 1.45);
-    drawFigure(ctx, LOOKS[cls], { walk: 0, breathe: Math.sin(now / 420 + i) * 0.7, swing: hover ? 0.4 : 0 }); ctx.restore();
+    drawFigure(ctx, LOOKS[cls], { walk: 0, breathe: Math.sin(now / 420 + i) * 0.7, swing: hover ? 0.4 : 0, t: now / 1000, seed: i }); ctx.restore();
     drawText(def.name, rect.x + 75, rect.y + 126, { size: 15, color: '#fff', align: 'center', weight: 800 });
     drawText(def.role, rect.x + 75, rect.y + 143, { size: 11, color: def.color, align: 'center', weight: 700 });
     const range = def.attack.maxRange > 1 ? ` at range ${def.attack.minRange}–${def.attack.maxRange}` : '';
@@ -789,7 +789,7 @@ function drawCreate(now) {
       continue;
     }
     softGlow(ctx, rect.x + 90, rect.y + 70, 50, `${UNIT_TYPES[cls].color}30`);
-    ctx.save(); ctx.translate(rect.x + 90, rect.y + 104); ctx.scale(1.5, 1.5); drawFigure(ctx, LOOKS[cls], { walk: 0, breathe: Math.sin(now / 400 + i) * 0.7, swing: 0 }); ctx.restore();
+    ctx.save(); ctx.translate(rect.x + 90, rect.y + 104); ctx.scale(1.5, 1.5); drawFigure(ctx, LOOKS[cls], { walk: 0, breathe: Math.sin(now / 400 + i) * 0.7, swing: 0, t: now / 1000, seed: i }); ctx.restore();
     drawText(creation.names[i], rect.x + 90, rect.y + 124, { size: 15, color: '#fff', align: 'center', weight: 800 });
     drawText(UNIT_TYPES[cls].name, rect.x + 90, rect.y + 141, { size: 11, color: UNIT_TYPES[cls].color, align: 'center', weight: 700 });
     UI.button({ x: rect.x + rect.w - 30, y: rect.y + 6, w: 24, h: 22 }, '✕', { size: 11, onClick: () => { creation.picks.splice(i, 1); creation.names.splice(i, 1); },
