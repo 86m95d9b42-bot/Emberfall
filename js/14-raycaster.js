@@ -1039,16 +1039,77 @@ function paintColoredKey(g, w, h, color) {
   g.restore();
 }
 
+/** A round bar from (x1,y1) to (x2,y2), shaded across its width so it reads as a cylinder. */
+function paintRod(g, x1, y1, x2, y2, width, dark, mid, light) {
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  g.save();
+  g.translate(x1, y1); g.rotate(Math.atan2(y2 - y1, x2 - x1));
+  const shade = g.createLinearGradient(0, -width / 2, 0, width / 2);
+  shade.addColorStop(0, dark); shade.addColorStop(0.3, light); shade.addColorStop(0.55, mid); shade.addColorStop(1, dark);
+  g.fillStyle = shade;
+  roundRectPath(g, 0, -width / 2, len, width, width / 2); g.fill();
+  g.restore();
+}
+
+/**
+ * A floor lever: a squat stone plinth topped by a riveted iron quadrant with a slot the handle swings
+ * in, and an iron handle with a leather-wrapped grip. Pulled, the handle lies over to the right.
+ */
 function paintLever(g, w, h, pulled) {
-  g.fillStyle = 'rgba(0,0,0,.4)'; g.beginPath(); g.ellipse(w / 2, h - 8, 30, 7, 0, 0, TAU); g.fill();
-  g.fillStyle = '#4e4759'; g.fillRect(w / 2 - 20, h - 22, 40, 16);                     // stone base
-  g.strokeStyle = '#2a2434'; g.lineWidth = 2; g.strokeRect(w / 2 - 20, h - 22, 40, 16);
-  g.fillStyle = '#3a3a44'; g.fillRect(w / 2 - 12, h - 30, 24, 10);                     // iron housing
-  const angle = pulled ? 0.9 : -0.9, len = 52;
-  const tipX = w / 2 + Math.sin(angle) * len, tipY = h - 26 - Math.cos(angle) * len;
-  limb(g, w / 2, h - 26, tipX, tipY, 5, '#6a6a78');
-  ball(g, tipX, tipY, 7, pulled ? '#7dff9a' : '#ffb44a');
-  if (!pulled) softGlow(g, tipX, tipY, 20, 'rgba(255,180,74,.45)');
+  const cx = w / 2, base = h - 6;
+  // shadow on the floor
+  g.fillStyle = 'rgba(0,0,0,.45)'; g.beginPath(); g.ellipse(cx, base, 25, 5, 0, 0, TAU); g.fill();
+
+  // stone plinth: a front face and a lighter top, slightly tapered
+  const top = base - 16;
+  const face = g.createLinearGradient(0, top, 0, base);
+  face.addColorStop(0, '#6a6470'); face.addColorStop(1, '#3a3542');
+  g.fillStyle = face;
+  g.beginPath(); g.moveTo(cx - 19, top); g.lineTo(cx + 19, top); g.lineTo(cx + 21, base); g.lineTo(cx - 21, base); g.closePath(); g.fill();
+  g.fillStyle = '#7e7884';
+  g.beginPath(); g.moveTo(cx - 19, top); g.lineTo(cx + 19, top); g.lineTo(cx + 15, top - 5); g.lineTo(cx - 15, top - 5); g.closePath(); g.fill();
+  g.strokeStyle = 'rgba(20,16,26,.7)'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(cx - 21, base); g.lineTo(cx - 19, top); g.lineTo(cx - 15, top - 5); g.lineTo(cx + 15, top - 5); g.lineTo(cx + 19, top); g.lineTo(cx + 21, base); g.stroke();
+  g.beginPath(); g.moveTo(cx - 19, top); g.lineTo(cx + 19, top); g.stroke();
+  // wear: mortar line, a chipped corner and a hairline crack
+  g.strokeStyle = 'rgba(25,20,30,.5)';
+  g.beginPath(); g.moveTo(cx - 20, top + 8); g.lineTo(cx + 20, top + 8); g.moveTo(cx - 3, top + 8); g.lineTo(cx - 3, base); g.stroke();
+  g.lineWidth = 0.7; g.beginPath(); g.moveTo(cx + 11, top + 8.5); g.lineTo(cx + 12.5, top + 10.5); g.lineTo(cx + 11.8, top + 12); g.lineTo(cx + 13, base - 1); g.stroke(); g.lineWidth = 1;
+  g.fillStyle = '#2e2a36'; g.beginPath(); g.moveTo(cx - 21, base); g.lineTo(cx - 20, base - 4); g.lineTo(cx - 17, base); g.fill();
+
+  // iron quadrant: a half disc standing on the plinth, rim riveted, with the slot the handle rides in
+  const pivotY = top - 3, R = 13;
+  const iron = g.createLinearGradient(cx - R, 0, cx + R, 0);
+  iron.addColorStop(0, '#26262d'); iron.addColorStop(0.45, '#4e4e59'); iron.addColorStop(1, '#24242a');
+  g.fillStyle = iron;
+  g.beginPath(); g.arc(cx, pivotY, R, Math.PI, 0); g.lineTo(cx + R, pivotY + 2); g.lineTo(cx - R, pivotY + 2); g.closePath(); g.fill();
+  g.strokeStyle = '#141318'; g.lineWidth = 1; g.stroke();
+  g.strokeStyle = 'rgba(160,160,175,.35)'; g.beginPath(); g.arc(cx, pivotY, R - 1, Math.PI + 0.25, Math.PI * 1.6); g.stroke();   // lit edge
+  for (let a = Math.PI + 0.35; a < Math.PI * 2 - 0.2; a += 0.75) {
+    const rx = cx + Math.cos(a) * (R - 3), ry = pivotY + Math.sin(a) * (R - 3);
+    ball(g, rx, ry, 1.3, '#141318'); ball(g, rx - 0.4, ry - 0.4, 0.6, '#9a9aa8');
+  }
+  g.strokeStyle = '#0b0a0e'; g.lineWidth = 2.6; g.lineCap = 'round';
+  g.beginPath(); g.arc(cx, pivotY, R - 6, Math.PI + 0.55, Math.PI * 2 - 0.55); g.stroke();
+  g.lineCap = 'butt';
+  g.fillStyle = 'rgba(140,70,35,.4)'; g.beginPath(); g.ellipse(cx + 6, pivotY - 2, 2.5, 1.5, 0.4, 0, TAU); g.fill();   // a rust bloom
+
+  // the handle: iron rod from the pivot, then a wrapped grip and a rounded cap
+  const angle = pulled ? 0.7 : -0.7, len = 36;
+  const ux = Math.sin(angle), uy = -Math.cos(angle);
+  const gripAt = 23, tipX = cx + ux * len, tipY = pivotY + uy * len;
+  const gx = cx + ux * gripAt, gy = pivotY + uy * gripAt;
+  paintRod(g, cx, pivotY, gx, gy, 5, '#1a1a20', '#55555f', '#a2a2ae');
+  paintRod(g, gx, gy, tipX, tipY, 7.5, '#2a160a', '#5c3618', '#906034');
+  g.strokeStyle = 'rgba(20,10,4,.65)'; g.lineWidth = 0.9;                                 // the leather wrap
+  for (let t = gripAt + 2.4; t < len - 1; t += 2.4) {
+    const px = cx + ux * t, py = pivotY + uy * t, nx = -uy * 3.8, ny = ux * 3.8;
+    g.beginPath(); g.moveTo(px - nx, py - ny); g.lineTo(px + nx + ux * 1.3, py + ny + uy * 1.3); g.stroke();
+  }
+  paintRod(g, gx - ux * 1, gy - uy * 1, gx + ux * 1.2, gy + uy * 1.2, 8.5, '#1a1a20', '#4a4a54', '#8a8a96');  // iron ferrule
+  ball(g, tipX, tipY, 4, '#24242b'); ball(g, tipX - 1.1, tipY - 1.1, 1.5, '#a2a2ae');     // iron cap
+  // the hub the handle turns on
+  ball(g, cx, pivotY, 4.4, '#18171d'); ball(g, cx, pivotY, 3, '#4c4c56'); ball(g, cx - 0.9, pivotY - 0.9, 1.1, '#b0b0bc');
 }
 
 /**
@@ -1225,8 +1286,8 @@ function initRaycaster() {
     stairs: makeSprite(140, 130, paintStairs, 3),
     exit: makeSprite(70, 150, paintLadder, 4),
     key: makeSprite(80, 60, paintKey, 4),
-    lever: makeSprite(90, 90, (g, w, h) => paintLever(g, w, h, false), 4),
-    leverPulled: makeSprite(90, 90, (g, w, h) => paintLever(g, w, h, true), 4),
+    lever: makeSprite(60, 64, (g, w, h) => paintLever(g, w, h, false), 4),
+    leverPulled: makeSprite(60, 64, (g, w, h) => paintLever(g, w, h, true), 4),
     shrine: makeSprite(120, 130, paintShrine, 4),
     merchant: makeSprite(200, 150, paintMerchant, 3),
     trap: makeSprite(110, 50, paintTrap, 2),
