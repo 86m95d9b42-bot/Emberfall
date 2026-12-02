@@ -14,6 +14,10 @@ function startRound() {
   if (battle.round > 1) {
     battle.fires.forEach(f => f.roundsLeft--);
     battle.fires = battle.fires.filter(f => f.roundsLeft > 0);
+    (battle.brambles || []).forEach(b => b.roundsLeft--);
+    battle.brambles = (battle.brambles || []).filter(b => b.roundsLeft > 0);
+    (battle.hallowed || []).forEach(h => h.roundsLeft--);
+    battle.hallowed = (battle.hallowed || []).filter(h => h.roundsLeft > 0);
   }
   logMessage(`— Round ${battle.round} —`);
 }
@@ -48,6 +52,7 @@ async function advanceTurn() {
     battle.active = unit;
     battle.hasMoved = false;
     unit.slowNow = hasStatus(unit, 'slow');      // set again by tickStatuses below; needed for the budget now
+    unit.hasteNow = hasStatus(unit, 'haste');
     battle.movesLeft = moveBudget(unit);         // movement can be split: move 1, act, move the rest
     battle.hasActed = false;
     battle.command = 'none';
@@ -65,6 +70,19 @@ async function advanceTurn() {
       if (checkOutcome()) return;
       if (unit.dead) continue;
     }
+    const thorns = !unit.def.phasing && brambleAt(unit, unit);
+    if (thorns) {
+      logMessage(`${unit.name} is torn by brambles!`);
+      await dealDamage(unit, thorns.damage, { ignoreArmor: true, label: 'THORNS', color: '#9aff5a' });
+      if (checkOutcome()) return;
+      if (unit.dead) continue;
+    }
+    const holy = (battle.hallowed || []).find(h => Hex.same(h, unit));
+    if (holy && holy.team !== unit.team) {
+      await dealDamage(unit, holy.damage, { ignoreArmor: true, label: 'HOLY', color: '#ffe08a' });
+      if (checkOutcome()) return;
+      if (unit.dead) continue;
+    } else if (holy) await healUnit(unit, holy.heal, '#ffe08a');
     if (unit.poison) {
       await dealDamage(unit, unit.poison.damage, { ignoreArmor: true, label: 'POISON', color: '#9aff5a' });
       if (unit.poison && --unit.poison.turns <= 0) unit.poison = null;
@@ -73,6 +91,7 @@ async function advanceTurn() {
     }
     if (await tickStatuses(unit)) continue;                  // stunned: the turn is lost (bosses are never stunned)
     if (checkOutcome()) return;
+    if (unit.dead) continue;                                 // Quivering Palm
 
     if (unit.team === 'hero') {
       battle.busy = false;
@@ -109,7 +128,8 @@ async function afterHeroAction() {
   battle.command = defaultCommand();
   refreshHighlights();
   if (battle.hasActed && !battle.hasMoved && !canStillMove()) battle.hasMoved = true;      // nowhere left to go
-  if (battle.hasMoved && battle.hasActed) {
+  const unit = battle.active, freeLeft = unit && unit.stats.ultimate && !unit.ultimateUsed && ULTIMATES[unit.stats.ultimate].free;
+  if (battle.hasMoved && battle.hasActed && !freeLeft) {
     await Fx.wait(450);
     await endHeroTurn();
   }
@@ -119,7 +139,9 @@ function setCommand(command) {
   if (!heroInControl()) return;
   const unit = battle.active;
   if (command === 'move' && battle.hasMoved) return;
-  if ((command === 'attack' || command === 'skill' || command === 'item' || command === 'talent') && battle.hasActed) return;
+  if (command === 'ultimate' && (!unit.stats.ultimate || unit.ultimateUsed)) return;
+  const freeUltimate = command === 'ultimate' && ULTIMATES[unit.stats.ultimate].free;
+  if (['attack', 'skill', 'item', 'talent', 'ultimate'].includes(command) && battle.hasActed && !freeUltimate) return;
   if (command === 'item' && potionCount() === 0) return;
   if (command === 'skill' && unit.cooldown > 0) return;
   if (command === 'talent' && (!unit.stats.talent || unit.talentCooldown > 0)) return;
@@ -161,6 +183,9 @@ function refreshHighlights() {
   } else if (battle.command === 'talent' && !battle.hasActed && unit.stats.talent) {
     const talent = TALENTS[unit.stats.talent];
     for (const cell of Hex.all) if (talent.canTarget(unit, cell)) h.targets.add(Hex.key(cell));
+  } else if (battle.command === 'ultimate' && unit.stats.ultimate && !unit.ultimateUsed && (!battle.hasActed || ULTIMATES[unit.stats.ultimate].free)) {
+    const ultimate = ULTIMATES[unit.stats.ultimate];
+    for (const cell of Hex.all) if (ultimate.canTarget(unit, cell)) h.targets.add(Hex.key(cell));
   } else if (battle.command === 'item' && !battle.hasActed) {
     for (const cell of Hex.all) if (canUsePotionOn(unit, cell)) h.targets.add(Hex.key(cell));
   }
@@ -260,6 +285,19 @@ async function heroTalent(cell) {
   await afterHeroAction();
 }
 
+async function heroUltimate(cell) {
+  const unit = battle.active, ultimate = unit && ULTIMATES[unit.stats.ultimate];
+  if (!heroInControl() || !ultimate || (battle.hasActed && !ultimate.free) || unit.ultimateUsed || !ultimate.canTarget(unit, cell)) return;
+  battle.busy = true;
+  clearHighlights();
+  logMessage(`${unit.name} unleashes ${ultimate.name}!`);
+  Sound.play('talent', { x: unit.x });
+  unit.ultimateUsed = true;
+  await ultimate.perform(unit, cell);
+  if (!ultimate.free) battle.hasActed = true;
+  await afterHeroAction();
+}
+
 function handleBoardClick(cell) {
   if (!heroInControl()) return;
   const isTarget = battle.highlights.targets.has(Hex.key(cell));
@@ -273,5 +311,6 @@ function handleBoardClick(cell) {
     case 'skill': if (isTarget) return heroSkill(cell); return;
     case 'item': if (isTarget) return heroUseItem(cell); return;
     case 'talent': if (isTarget) return heroTalent(cell); return;
+    case 'ultimate': if (isTarget) return heroUltimate(cell); return;
   }
 }

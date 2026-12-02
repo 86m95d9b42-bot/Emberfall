@@ -100,7 +100,7 @@ function drawButton(button, { hovered = false, sublabel = '', hotkey = '' } = {}
   ctx.globalAlpha = 1;
 }
 
-const CONTROLS_HINT = 'Click highlighted hexes · M move · A attack · S skill · T talent · I potion · E end turn · Esc cancel';
+const CONTROLS_HINT = 'Click highlighted hexes · M move · A attack · S skill · T talent · U ultimate · I potion · E end turn · Esc cancel';
 
 function drawMenu(now) {
   drawBackground();
@@ -190,9 +190,10 @@ function tooltipContent() {
     const wa = WEAPON_ATTACKS[atk.family];
     return { title: `${atk.name}${atk.weaponName ? ' · ' + atk.weaponName : ''}`, body: `${wa.about} ${atk.damage} damage.${atk.familiar ? '' : ' Not this class\'s usual weapon: 1 less damage.'}` };
   }
-  const abilityButton = commandButtons().find(b => (b.id === 'skill' || b.id === 'talent') && pointInRect(pointer, b));
+  const abilityButton = commandButtons().find(b => ['skill', 'talent', 'ultimate'].includes(b.id) && pointInRect(pointer, b));
   if (abilityButton && battle.active && battle.active.team === 'hero') {
     const ability = abilityFor(battle.active, abilityButton.id);
+    if (abilityButton.id === 'ultimate') return { title: `${ability.name} · Ultimate`, body: `${ability.description} Once per battle.` };
     const recharge = abilityButton.id === 'skill' ? battle.active.stats.skillCooldown : ability.cooldown;
     return { title: ability.name, body: `${ability.description} Recharges in ${recharge} turns.` };
   }
@@ -210,7 +211,7 @@ function tooltipContent() {
     });
     if (unit.poison) effects.unshift(`Poisoned (${unit.poison.turns}): takes ${unit.poison.damage} a turn.`);
     if (unit.rootedTurns > 0) effects.unshift("Rooted: can't move next turn.");
-    return { title: `${unit.name}  ${unit.hp}/${unit.maxHp} HP`, body: `Move ${moveBudget(unit)} · Armor ${unit.stats.armor}. ${detail}.${effects.length ? ' ' + effects.join(' ') : ''}` };
+    return { title: `${unit.name}  ${unit.hp}/${unit.maxHp} HP`, body: `Move ${moveBudget(unit)} · Armor ${armorOf(unit)}. ${detail}.${effects.length ? ' ' + effects.join(' ') : ''}` };
   }
   const tile = tileAt(battle.hover);
   if (tile === TILE.PIT) return { title: 'Pit', body: 'Impassable. Knock enemies in with Shield Bash!' };

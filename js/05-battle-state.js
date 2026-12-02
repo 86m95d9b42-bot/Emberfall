@@ -10,7 +10,7 @@ let nextUnitId = 1;
 function baseStats(def) {
   return {
     move: def.move, armor: def.armor, initiative: def.initiative, power: 0, attack: { ...def.attack },
-    skillCooldown: def.skill ? SKILLS[def.skill].cooldown : 0, talent: null,
+    skillCooldown: def.skill ? SKILLS[def.skill].cooldown : 0, talent: null, ultimate: null,
   };
 }
 
@@ -34,7 +34,7 @@ function createUnit(type, cell) {
     cooldown: 0, dead: false,
     // presentation only
     x: pos.x, y: pos.y, offsetX: 0, offsetY: 0, hop: 0, alpha: 1, scale: 1, flash: 0,
-    facing: def.team === 'hero' ? 1 : -1, walking: false, swing: 0, talentCooldown: 0,
+    facing: def.team === 'hero' ? 1 : -1, walking: false, swing: 0, talentCooldown: 0, ultimateUsed: false,
   };
 }
 
@@ -130,6 +130,8 @@ function createBattle(encounter) {
     highlights: { targets: new Set(), range: new Set(), reach: null },
     fires: [],                // { c, r, roundsLeft }
     traps: [],                // { c, r }
+    brambles: [],             // { c, r, roundsLeft, damage, team }: a Druid's thorns, which hurt only that team's enemies
+    hallowed: [],             // { c, r, roundsLeft, damage, heal, team }: a Paladin's Consecration
     slamWarning: null,        // cells the boss will hit on its next turn
     reinforced: 0,            // how many times the boss has called for aid
     log: [],

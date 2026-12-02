@@ -2057,6 +2057,35 @@ function drawTrap(trap) {
   }
 }
 
+/** A Paladin's Consecration: a slow golden glow with a ring of light. */
+function drawHallowed(h, now) {
+  const { x: cx, y: cy } = Hex.center(h), pulse = 0.5 + 0.5 * Math.sin(now / 420 + h.c + h.r);
+  Hex.tracePath(ctx, cx, cy, 0.92);
+  ctx.fillStyle = `rgba(255,224,138,${(h.roundsLeft === 1 ? 0.1 : 0.16) + 0.08 * pulse})`; ctx.fill();
+  ctx.strokeStyle = `rgba(255,236,170,${0.35 + 0.3 * pulse})`; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.fillStyle = `rgba(255,246,200,${0.5 + 0.4 * pulse})`;
+  ctx.beginPath(); ctx.ellipse(cx, cy, 3, 3 * Hex.K, 0, 0, TAU); ctx.fill();
+}
+
+/** A Druid's bramble patch: a dark green tangle with thorns. */
+function drawBramble(b) {
+  const { x: cx, y: cy } = Hex.center(b);
+  Hex.tracePath(ctx, cx, cy, 0.86);
+  ctx.fillStyle = b.roundsLeft === 1 ? 'rgba(60,90,40,.32)' : 'rgba(60,110,40,.45)'; ctx.fill();
+  ctx.strokeStyle = 'rgba(110,170,70,.6)'; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 4; i++) {
+    const s = hash(b.c, b.r, i), x = cx + (s - 0.5) * Hex.S * 1.0, y = cy + (hash(b.c, b.r, i + 7) - 0.5) * Hex.S * Hex.K * 0.9;
+    const a = s * TAU, len = Hex.S * 0.32;
+    ctx.strokeStyle = i % 2 ? '#4a7a2a' : '#6a4a2a'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(x - Math.cos(a) * len, y - Math.sin(a) * len * Hex.K);
+    ctx.quadraticCurveTo(x, y - 6, x + Math.cos(a) * len, y + Math.sin(a) * len * Hex.K); ctx.stroke();
+    ctx.fillStyle = '#d8d0a0';
+    ctx.beginPath(); ctx.moveTo(x - 1.5, y - 3); ctx.lineTo(x, y - 8); ctx.lineTo(x + 1.5, y - 3); ctx.fill();
+  }
+  ctx.lineCap = 'butt';
+}
+
 const FIGURE_SCALE = 1.15;   // overall size of characters on the board
 const figureSize = unit => FIGURE_SCALE * (unit.def.size || 1) * unit.scale;
 
@@ -2221,7 +2250,7 @@ function drawHighlights(now) {
     }
   }
 
-  if (battle.command === 'attack' || battle.command === 'skill' || battle.command === 'talent') {
+  if (['attack', 'skill', 'talent', 'ultimate'].includes(battle.command)) {
     const isSkill = battle.command !== 'attack';
     for (const k of range) fillHex(Hex.fromKey(k), 'rgba(255,90,70,.11)');
     for (const k of targets) {
@@ -2261,6 +2290,8 @@ function drawBoard(now) {
 
   battle.fires.forEach(f => drawFire(f, now));
   battle.traps.forEach(drawTrap);
+  (battle.brambles || []).forEach(drawBramble);
+  (battle.hallowed || []).forEach(h => drawHallowed(h, now));
   drawHighlights(now);
 
   // Walls and units are drawn back to front so nearer things overlap farther ones.

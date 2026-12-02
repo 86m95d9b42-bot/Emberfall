@@ -193,7 +193,7 @@ const UNIT_TYPES = {
   emberKing: {
     name: 'The Ember King', team: 'enemy', hp: 60, move: 3, armor: 2, initiative: 3, color: '#ff6a20', ai: 'melee',
     attack: { name: 'Molten Fist', damage: 7, minRange: 1, maxRange: 1 },
-    boss: true, final: true, large: true, size: 1.75, bossHpScale: 1.8,
+    boss: true, final: true, large: true, size: 1.75, bossHpScale: 2.4,
     bossPower: { name: 'Meteor Storm', label: 'METEOR', damage: 6, color: '#ff6a20', verb: 'calls down a storm of embers', reinforce: 'imp',
       zones: 2, ignite: true, phases: [0.66, 0.33] },
     fireproof: true, trait: 'The final foe. Marks two blast zones every turn and leaves them burning. Calls Fire Imps twice as it weakens.',

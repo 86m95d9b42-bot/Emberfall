@@ -32,8 +32,9 @@ async function takeEnemyTurn(unit) {
 function targetValue(enemy, hero) {
   let value = 10 - (hero.hp / hero.maxHp) * 6;
   if (hero.hp <= enemy.stats.attack.damage) value += 6;          // can finish them off
-  if (hero.stats.armor === 0) value += 2;
+  if (armorOf(hero) === 0) value += 2;
   if (HEALER_CLASSES.includes(hero.type)) value += 2.5;
+  if (tauntedBy(enemy) === hero.id) value += 40;                // a Fighter's Challenge: come and get me
   return value;
 }
 

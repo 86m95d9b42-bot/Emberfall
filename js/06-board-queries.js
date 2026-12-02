@@ -41,7 +41,10 @@ function isFlanked(attacker, target) {
 }
 
 /** Wading into water costs two steps (ghosts float over it). */
-const moveCost = (unit, cell) => (tileAt(cell) === TILE.WATER && !unit.def.phasing && !unit.def.aquatic ? 2 : 1);
+const moveCost = (unit, cell) => (((tileAt(cell) === TILE.WATER && !unit.def.aquatic) || thornyFor(unit, cell)) && !unit.def.phasing ? 2 : 1);
+/** A Druid's brambles on this hex that hurt and slow this unit? */
+const brambleAt = (unit, cell) => (battle.brambles || []).find(b => b.team !== unit.team && Hex.same(b, cell)) || null;
+const thornyFor = (unit, cell) => !!brambleAt(unit, cell);
 
 /** Every cell the unit can reach this turn: Map(key -> { cell, steps, prev }). */
 function reachableFrom(unit, budget = moveBudget(unit)) {

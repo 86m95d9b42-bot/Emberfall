@@ -252,6 +252,158 @@ test('Mend cures bad statuses and wards; Rallying Song regenerates', `
   assert(ally.hp === Math.min(ally.maxHp, hp + 2), 'regen heals 2, ' + hp + ' -> ' + ally.hp);
 `);
 
+test('Every class offers two talents at level 5, and each one is a real talent', `
+  for (const cls of Object.keys(CLASSES)) {
+    const options = perkOptions({ cls }, 5);
+    assert(options.length === 2, cls + ' offers ' + options.length);
+    for (const id of options) assert(TALENTS[id] && PERKS[id] && PERKS[id].talent === id, cls + ': ' + id);
+  }
+`);
+
+test('Challenge taunts nearby enemies toward the Fighter', `
+  const [fighter, mage, orc] = arena([['fighter', 4, 4], ['mage', 6, 2], ['orc', 5, 3]]);
+  fighter.stats.power = 0;
+  assert(targetValue(orc, mage) > targetValue(orc, fighter), 'the orc prefers the fragile mage at first');
+  orc.hp = orc.maxHp = 99; placeUnit(orc, Hex.neighbors(fighter)[0]); battle.active = fighter; await TALENTS.challenge.perform(fighter, orc);
+  assert(hasStatus(orc, 'taunt') && hasStatus(fighter, 'ward'), JSON.stringify(orc.status));
+  assert(targetValue(orc, fighter) > targetValue(orc, mage) + 20, 'taunted: the fighter is the target');
+`);
+
+test('Guardian moves hits onto the Paladin; burning still hurts the ward', `
+  const [paladin, mage, orc] = arena([['paladin', 3, 4], ['mage', 5, 4], ['orc', 6, 4]]);
+  battle.active = paladin; await TALENTS.guardian.perform(paladin, mage);
+  const pHp = paladin.hp, mHp = mage.hp;
+  battle.active = orc; await basicAttack(orc, mage);
+  assert(mage.hp === mHp && paladin.hp < pHp, 'paladin took it: ' + paladin.hp + '/' + pHp + ', mage ' + mage.hp);
+  await dealDamage(mage, 3, { ignoreArmor: true, label: 'BURN' });
+  assert(mage.hp === mHp - 3, 'burning is not redirected');
+`);
+
+test('Curse, Exposed and Barkskin change the damage of every hit', `
+  const [druid, orc, fighter] = arena([['druid', 2, 4], ['orc', 6, 4], ['fighter', 5, 4]]);
+  orc.stats.armor = 0; orc.hp = orc.maxHp = 99; fighter.stats.armor = 0; fighter.hp = fighter.maxHp = 99;
+  addStatus(orc, 'cursed', 3, 2); battle.active = fighter;
+  await dealDamage(orc, 5);
+  assert(orc.hp === 92, 'cursed: 5 + 2, hp ' + orc.hp);
+  addStatus(fighter, 'bark', 2); battle.active = orc;
+  await dealDamage(fighter, 5);
+  assert(fighter.hp === 97, 'bark: 5 - 3, hp ' + fighter.hp);
+  delete fighter.status.bark; addStatus(fighter, 'exposed', 1, 3);
+  await dealDamage(fighter, 5);
+  assert(fighter.hp === 89, 'exposed: 5 + 3, hp ' + fighter.hp);
+`);
+
+test('Brambles cost enemies 2 movement and tear them at turn start, but not heroes', `
+  const [druid, orc] = arena([['druid', 1, 3], ['orc', 6, 3]]);
+  druid.stats.power = 0; battle.active = druid;
+  await TALENTS.brambles.perform(druid, { c: 4, r: 3 });
+  assert(battle.brambles.length >= 6, 'patch of ' + battle.brambles.length);
+  assert(moveCost(orc, { c: 4, r: 3 }) === 2 && moveCost(druid, { c: 4, r: 3 }) === 1, 'enemies wade, heroes do not');
+  placeUnit(orc, { c: 4, r: 3 }); const hp = orc.hp;
+  battle.turnOrder = [orc]; battle.turnIndex = -1; battle.round = 1;
+  battle.units.push(createUnit('fighter', { c: 0, r: 0 }));
+  await advanceTurn();
+  assert(orc.hp === hp - 2, 'torn by thorns: ' + hp + ' -> ' + orc.hp);
+`);
+
+test('Shadowstep lands on a flank and strikes; Corpse Blast needs a body', `
+  const [rogue, fighter, goblin, goblin2] = arena([['rogue', 1, 1], ['fighter', 5, 4], ['goblin', 5, 3], ['goblin', 8, 6]]);
+  goblin.hp = goblin.maxHp = 99;
+  battle.active = rogue;
+  const land = TALENTS.shadowstep.landing(rogue, goblin);
+  const dir = Hex.directionTo(land, goblin), behind = Hex.neighbor(goblin, dir);
+  assert(Hex.distance(land, goblin) === 1 && unitAt(behind) === fighter, 'lands on the flank at ' + Hex.key(land));
+  await TALENTS.shadowstep.perform(rogue, goblin);
+  assert(goblin.hp < 99 && rogue.c === 1 && rogue.r === 1, 'strikes and returns home');
+  const [necro, g1, g2] = arena([['necromancer', 1, 3], ['goblin', 4, 3], ['goblin', 5, 3]]);
+  assert(!TALENTS.corpseBlast.canTarget(necro, g1), 'no body yet');
+  g1.dead = true;
+  assert(TALENTS.corpseBlast.canTarget(necro, g1), 'a body next to a goblin');
+  battle.active = necro; await TALENTS.corpseBlast.perform(necro, g1);
+  assert(g2.hp < g2.maxHp && g2.poison && !TALENTS.corpseBlast.corpseAt(g1), 'blast hurts and poisons, once');
+`);
+
+test('Frost Ray follows a straight line; Wind Step and Song of Haste give back movement', `
+  const [mage, a, b, monk, bard] = arena([['mage', 1, 3], ['goblin', 3, 3], ['goblin', 4, 3], ['monk', 7, 1], ['bard', 2, 6]]);
+  a.hp = a.maxHp = b.hp = b.maxHp = 99;
+  const dir = lineDirection(mage, b, 4);
+  battle.active = mage;
+  if (dir >= 0) {
+    await TALENTS.frostRay.perform(mage, b);
+    const hitB = rayCells(mage, dir, 4).some(c => Hex.same(c, b));
+    assert(hasStatus(b, 'slow') === hitB, 'slowed when on the line');
+  }
+  const goblin = createUnit('goblin', Hex.neighbors(monk)[0]); battle.units.push(goblin); goblin.hp = goblin.maxHp = 99;
+  battle.active = monk; battle.hasMoved = true; battle.movesLeft = 0;
+  await TALENTS.windStep.perform(monk, goblin);
+  assert(!battle.hasMoved && battle.movesLeft === moveBudget(monk) && goblin.hp < 99, 'monk may move again');
+  battle.active = bard; bard.hasteNow = false; battle.hasMoved = false; battle.movesLeft = moveBudget(bard);
+  await TALENTS.haste.perform(bard);
+  assert(hasStatus(bard, 'haste') && battle.movesLeft === bard.stats.move + 2, 'the bard is hasted at once: ' + battle.movesLeft);
+  battle.active = null;
+  assert(moveBudget(bard) === bard.stats.move + 2, 'and on later turns');
+`);
+
+test('Every class learns its ultimate at level 8, not before', `
+  party = createParty([...CLASS_ORDER].slice(0, 4));
+  for (const cls of CLASS_ORDER) {
+    assert(ULTIMATES[CLASS_ULTIMATES[cls]], cls + ' has an ultimate');
+    const hero = makeHero(party, cls, ULTIMATE_LEVEL - 1);
+    assert(heroStats(hero).ultimate === null, cls + ' too early');
+    hero.level = ULTIMATE_LEVEL;
+    assert(heroStats(hero).ultimate === CLASS_ULTIMATES[cls], cls + ' at level 8');
+  }
+`);
+
+test('Miracle raises fallen allies; Assassinate executes the wounded', `
+  const [cleric, fighter, goblin, orc] = arena([['cleric', 2, 3], ['fighter', 4, 3], ['goblin', 5, 3], ['orc', 4, 2]]);
+  await dealDamage(fighter, 999, { ignoreArmor: true });
+  assert(fighter.dead, 'fighter fell');
+  battle.active = cleric; await ULTIMATES.miracle.perform(cleric);
+  assert(!fighter.dead && fighter.hp === Math.min(fighter.maxHp, Math.round(fighter.maxHp * 0.4) + 8 + 2 * cleric.stats.power), 'risen with 40% and healed: ' + fighter.hp);
+  const [rogue, ogre, gob] = arena([['rogue', 3, 3], ['goblin', 4, 3], ['goblin', 2, 3]]);
+  ogre.hp = ogre.maxHp = 100; ogre.hp = 50; battle.active = rogue;
+  await ULTIMATES.assassinate.perform(rogue, ogre);
+  assert(ogre.dead, 'half health: executed');
+`);
+
+test('Quivering Palm goes off at the start of the target\'s next turn', `
+  const [monk, orc] = arena([['monk', 4, 3], ['orc', 5, 3]]);
+  orc.hp = orc.maxHp = 200; orc.stats.armor = 5;
+  battle.active = monk; await ULTIMATES.quiveringPalm.perform(monk, orc);
+  const hp = orc.hp, boom = monk.stats.attack.damage * 4;
+  battle.active = orc; await tickStatuses(orc);
+  assert(orc.hp === hp - boom, 'took ' + (hp - orc.hp) + ', expected ' + boom);
+`);
+
+test('Encore gives an ally the very next turn; Rage hits harder and ignores stuns', `
+  const [bard, fighter, orc] = arena([['bard', 2, 3], ['fighter', 4, 3], ['orc', 8, 6]]);
+  battle.turnOrder = [bard, orc, fighter]; battle.turnIndex = 0; battle.active = bard;
+  await ULTIMATES.encore.perform(bard, fighter);
+  assert(battle.turnOrder[1] === fighter, 'fighter goes next');
+  const [barb, target] = arena([['barbarian', 4, 3], ['orc', 5, 3]]);
+  target.hp = target.maxHp = 999; target.stats.armor = 0; barb.stats.attack.damage = 10; barb.stats.attack.family = null;
+  battle.active = barb; await ULTIMATES.rage.perform(barb, target);
+  assert(target.hp === 999 - 20, 'two blows of 10, took ' + (999 - target.hp));
+  addStatus(barb, 'stun', 1);
+  assert(!hasStatus(barb, 'stun') && hasStatus(barb, 'rage'), 'unstoppable');
+`);
+
+test('Shield Wall, Earthquake and Chain Lightning', `
+  const [fighter, mage, orc] = arena([['fighter', 4, 3], ['mage', 3, 3], ['orc', 5, 3]]);
+  const armor = armorOf(fighter);
+  battle.active = fighter; await ULTIMATES.shieldWall.perform(fighter);
+  assert(armorOf(fighter) === armor + 3 && hasStatus(mage, 'ward') && hasStatus(orc, 'taunt'), 'fortified, ward, taunt');
+  const [druid, g1] = arena([['druid', 4, 3], ['orc', 5, 3]]);
+  g1.hp = g1.maxHp = 99; battle.active = druid;
+  await ULTIMATES.earthquake.perform(druid);
+  assert(Hex.distance(druid, g1) === 2 && hasStatus(g1, 'slow'), 'knocked away and slowed');
+  const [m, a, b, c, d, far] = arena([['mage', 1, 3], ['orc', 3, 3], ['orc', 4, 3], ['orc', 5, 3], ['orc', 6, 3], ['orc', 9, 0]]);
+  for (const u of [a, b, c, d, far]) u.hp = u.maxHp = 99;
+  battle.active = m; await ULTIMATES.chainLightning.perform(m, a);
+  assert([a, b, c, d].every(u => u.hp < 99) && far.hp === 99, 'four in the chain, not the far one');
+`);
+
 (async () => {
   let failed = 0;
   for (const { name, body } of tests) {

@@ -245,6 +245,8 @@ function drawSheet(now) {
   roundRectPath(ctx, 60, 486, 270, 108, 8); ctx.fillStyle = '#1d1829'; ctx.fill(); ctx.strokeStyle = '#2f2742'; ctx.lineWidth = 1.2; ctx.stroke();
   drawText(`${skill.name} · every ${stats.skillCooldown} turns`, 72, 506, { size: 13, color: COLOR.gold, weight: 800 });
   const perkList = Object.values(hero.perks || {}).map(id => perkName(hero, id));
+  const ultimateName = ULTIMATES[CLASS_ULTIMATES[hero.cls]].name;
+  perkList.push(hero.level >= ULTIMATE_LEVEL ? `Ultimate: ${ultimateName}` : `${ultimateName} (ultimate) at level ${ULTIMATE_LEVEL}`);
   wrapLines(skill.description, 246, 11.5).slice(0, perkList.length ? 3 : 5).forEach((line, i) => drawText(line, 72, 524 + i * 15, { size: 11.5, color: COLOR.text, weight: 500 }));
   if (perkList.length) wrapLines(`Perks: ${perkList.join(', ')}`, 246, 11).slice(0, 2).forEach((line, i) => drawText(line, 72, 572 + i * 14, { size: 11, color: '#c8a8ff', weight: 700 }));
   else if (pendingPerk(hero)) drawText('A perk is waiting at the Hall of Valor!', 72, 584, { size: 11, color: COLOR.gold, weight: 700 });
@@ -597,7 +599,7 @@ function drawPerkChoice(hero) {
     drawIcon(ctx, perk.talent ? 'staff' : perk.hp ? 'shield' : perk.move ? 'boots' : 'sun', x + w / 2, y + 74, 2.1);
     drawText(perk.talent ? 'NEW TALENT' : id === 'fleet' || id === 'titan' ? 'ATTRIBUTES' : 'SKILL UPGRADE', x + w / 2, y + 136, { size: 11, color: COLOR.faint, align: 'center', weight: 800 });
     drawText(perkName(hero, id), x + w / 2, y + 162, { size: 17, color: '#fff', align: 'center', weight: 800 });
-    wrapLines(perkAbout(hero, id), w - 40, 13).forEach((line, j) => drawText(line, x + w / 2, y + 190 + j * 18, { size: 13, color: COLOR.text, align: 'center', weight: 500 }));
+    wrapLines(perkAbout(hero, id), w - 36, 13).forEach((line, j) => drawText(line, x + w / 2, y + 186 + j * 17, { size: 13, color: COLOR.text, align: 'center', weight: 500 }));
     UI.button({ x: x + 50, y: y + h - 52, w: w - 100, h: 38 }, 'Choose', { kind: 'primary', size: 14, onClick: () => {
       if (choosePerk(hero, level, id)) { shopSay(pick(['A wise choice.', 'That suits you.', 'Now drill it until it\'s instinct.']), `${hero.name} learned ${perkName(hero, id)}.`); }
       if (!pendingPerk(hero)) town.perkFor = null;

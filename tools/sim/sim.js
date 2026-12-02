@@ -7,6 +7,8 @@
  *   node tools/sim/sim.js depths   [--from 1] [--to 10] [--runs 200]        win rate of normal fights and bosses at each depth
  *   node tools/sim/sim.js classes  [--depth 4] [--level 4] [--runs 1200]    how each class does in random parties
  *   node tools/sim/sim.js enemies  [--depth 4] [--level 4] [--runs 200]     how dangerous each enemy is
+ *   node tools/sim/sim.js talents  [--depth 8] [--level 6] [--runs 300] [--class monk,bard]   each class talent against none
+ *   node tools/sim/sim.js ultimates [--depth 10] [--level 8] [--runs 300] [--class monk]    each class ultimate against none
  *   node tools/sim/sim.js campaign [--runs 8] [--ascend 0] [--random] [--lineup ...] [--max 80]   whole games to the Ember King (and Ascensions)
  *   node tools/sim/sim.js check    [--runs 6]                               bug hunt: invariants over many games (exit 1 on problems)
  *
@@ -185,6 +187,86 @@ const MODES = {
     }).sort((a, b) => b.s.win - a.s.win);
     for (const r of rows) console.log(`${pad(r.cls, 12)} ${String(r.s.n).padStart(6)} ${pct(r.s.win)}  ${(r.s.win - all.win >= 0 ? '+' : '') + (100 * (r.s.win - all.win)).toFixed(0).padStart(3)}%   ${pct(r.s.hpLeft)}  ${num(r.dealt).padStart(9)}  ${num(r.healed).padStart(10)}  ${num(r.taken).padStart(11)}`);
     return reportProblems(game);
+  },
+
+  /** Each class talent against no talent at all: the class plus three random others, nobody else has a talent. */
+  async talents() {
+    const depth = Number(args.depth || 8), level = levelFor(depth), runs = Number(args.runs || 300);
+    const only = args.class ? String(args.class).split(',') : null;
+    const classes = newGame().run('CLASS_ORDER').filter(c => !only || only.includes(c));
+    console.log(`Talents at depth ${depth}, level ${level}: the class + 3 random others, ${runs} fights per row (60% normal, 40% boss), same seed per row`);
+    console.log('class        talent          win   vs-none  hp-left  lost   dealt  healed  taken');
+    for (const cls of classes) {
+      const ids = newGame().run(`CLASS_TALENTS[${JSON.stringify(cls)}]`);
+      let none = null;
+      for (const id of [null, ...ids]) {
+        const game = newGame();
+        game.run(SETUP);
+        game.ctx.__t = { cls, id, level, depth };
+        const results = [];
+        for (let i = 0; i < runs; i++) {
+          game.ctx.__t.boss = i % 5 >= 3 ? 'any' : null;
+          const r = await game.run(`(async () => {
+            const o = __t, others = CLASS_ORDER.filter(c => c !== o.cls).sort(() => Math.random() - 0.5).slice(0, 3);
+            simParty([o.cls, ...others], o.level, o.depth);
+            for (const hero of activeHeroes()) {
+              delete hero.perks[5];
+              if (hero.cls === o.cls && o.id) hero.perks[5] = o.id;
+              refreshHero(hero); hero.hp = hero.maxHp;
+            }
+            const r = await simFight(() => startBattle(simEncounter(o.depth, { boss: o.boss })));
+            if (r) r.lineup = [o.cls, ...others];
+            return r;
+          })()`);
+          if (r) results.push(r);
+        }
+        const s = summarise(results);
+        if (!id) none = s;
+        const avg = key => mean(results.map(r => r[key][cls] || 0));
+        const delta = id ? `${(s.win - none.win >= 0 ? '+' : '') + (100 * (s.win - none.win)).toFixed(0)}%` : '';
+        console.log(`${pad(id ? '' : cls, 12)} ${pad(id || '(none)', 14)} ${pct(s.win)}  ${delta.padStart(7)}   ${pct(s.hpLeft)}  ${num(s.lost, 2)}  ${num(avg('dealt')).padStart(6)}  ${num(avg('healed')).padStart(6)}  ${num(avg('taken')).padStart(6)}`);
+        reportProblems(game);
+      }
+    }
+    return 0;
+  },
+
+  /** Each class's ultimate against none: the class plus three random others, and only that class has one. */
+  async ultimates() {
+    const depth = Number(args.depth || 10), level = Number(args.level || 8), runs = Number(args.runs || 300);
+    const only = args.class ? String(args.class).split(',') : null;
+    const classes = newGame().run('CLASS_ORDER').filter(c => !only || only.includes(c));
+    console.log(`Ultimates at depth ${depth}, level ${level}: the class + 3 random others, ${runs} fights per row (60% normal, 40% boss), same seed per row`);
+    console.log('class        ultimate         win   vs-none  hp-left  lost  used  boss-win');
+    for (const cls of classes) {
+      let none = null;
+      for (const on of [false, true]) {
+        const game = newGame();
+        game.run(SETUP);
+        game.ctx.__u = { cls, on, level, depth };
+        const results = [];
+        for (let i = 0; i < runs; i++) {
+          game.ctx.__u.boss = i % 5 >= 3 ? 'any' : null;
+          const r = await game.run(`(async () => {
+            const o = __u, others = CLASS_ORDER.filter(c => c !== o.cls).sort(() => Math.random() - 0.5).slice(0, 3);
+            for (const c of CLASS_ORDER) if (!globalThis.__ULTS) globalThis.__ULTS = { ...CLASS_ULTIMATES };
+            for (const c of CLASS_ORDER) CLASS_ULTIMATES[c] = c === o.cls && o.on ? __ULTS[c] : null;
+            simParty([o.cls, ...others], o.level, o.depth);
+            const r = await simFight(() => startBattle(simEncounter(o.depth, { boss: o.boss })));
+            if (r) { r.lineup = [o.cls, ...others]; r.used = battle.units.some(u => u.type === o.cls && u.ultimateUsed); r.boss = !!o.boss; }
+            return r;
+          })()`);
+          if (r) results.push(r);
+        }
+        const s = summarise(results), bosses = results.filter(r => r.boss);
+        if (!on) none = s;
+        const delta = on ? `${(s.win - none.win >= 0 ? '+' : '') + (100 * (s.win - none.win)).toFixed(0)}%` : '';
+        const name = on ? game.run(`ULTIMATES[__ULTS[${JSON.stringify(cls)}]].name`) : '(none)';
+        console.log(`${pad(on ? '' : cls, 12)} ${pad(name, 15)} ${pct(s.win)}  ${delta.padStart(7)}   ${pct(s.hpLeft)}  ${num(s.lost, 2)}  ${on ? pct(mean(results.map(r => (r.used ? 1 : 0)))) : '     '}  ${pct(mean(bosses.map(r => (r.win ? 1 : 0))))}`);
+        reportProblems(game);
+      }
+    }
+    return 0;
   },
 
   async enemies() {

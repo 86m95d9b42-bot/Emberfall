@@ -271,6 +271,7 @@ function heroStats(hero, p = party) {
     power: Math.floor(growth / 2) + bonus('power') + perk('power') + (shrine.power || 0),
     skillCooldown: Math.max(1, SKILLS[def.skill].cooldown + perk('cooldown')),
     talent: talentPerk ? talentPerk.talent : null,
+    ultimate: hero.level >= ULTIMATE_LEVEL ? CLASS_ULTIMATES[hero.cls] || null : null,
     attack: weaponAttack(hero, def, growth + bonus('dmg') + (shrine.dmg || 0), bonus('range')),
     leech: bonus('leech'), thorns: bonus('thorns'), blazing: bonus('blazing'),
   };
@@ -473,19 +474,17 @@ const PERK_LEVELS = [3, 5, 7, 9];
 const PERKS = {
   empowered:  { name: 'Empowered', about: s => `+2 skill power: ${s} hits harder or heals more.`, power: 2 },
   quickened:  { name: 'Quickened', about: s => `${s} recharges one turn faster.`, cooldown: -1 },
-  secondWind: { name: 'Second Wind', about: () => 'Talent: once every 4 turns, recover 40% of max HP as your action.', talent: 'secondWind' },
-  shove:      { name: 'Shove', about: () => 'Talent: push an adjacent enemy back two hexes for 2 damage. Pits kill; walls crush.', talent: 'shove' },
-  snipe:      { name: 'Snipe', about: () => 'Talent: a careful shot with +3 range and +3 damage that ignores armour.', talent: 'snipe' },
   mastered:   { name: 'Mastery of', about: s => `+3 skill power for ${s}.`, power: 3 },
   swift:      { name: 'Flowing', about: s => `${s} recharges another turn faster (never below 1 turn).`, cooldown: -1 },
   fleet:      { name: 'Fleet-footed', about: () => '+1 move and +2 initiative.', move: 1, init: 2 },
   titan:      { name: "Titan's Blood", about: () => '+10 max HP and +1 armour.', hp: 10, armor: 1 },
 };
+// Each class talent is also a level 5 perk, named after it.
+for (const [id, t] of Object.entries(TALENTS)) PERKS[id] = { name: t.name, about: () => `Talent (every ${t.cooldown} turns): ${t.summary}`, talent: id };
 
-/** The two perks offered at a level. Ranged heroes get Snipe where melee heroes get Shove. */
+/** The two perks offered at a level. At level 5, the two talents of the hero's class. */
 function perkOptions(hero, level) {
-  const ranged = UNIT_TYPES[hero.cls].attack.maxRange > 1;
-  return { 3: ['empowered', 'quickened'], 5: ['secondWind', ranged ? 'snipe' : 'shove'], 7: ['mastered', 'swift'], 9: ['fleet', 'titan'] }[level] || [];
+  return { 3: ['empowered', 'quickened'], 5: CLASS_TALENTS[hero.cls] || [], 7: ['mastered', 'swift'], 9: ['fleet', 'titan'] }[level] || [];
 }
 
 const heroSkillName = hero => SKILLS[UNIT_TYPES[hero.cls].skill].name;

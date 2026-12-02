@@ -24,6 +24,7 @@ const SIM = {
   beat: null,              // when set, awaited before each click so a watcher can follow along
   onProblem: null,         // when set, called with each new problem
   potionsDrunk: 0,         // healing potions the AI has used in battle
+  ultimateCost: 12,        // how much better than the alternatives an ultimate must look before the bot spends it
 };
 
 function simProblem(kind, detail) {
@@ -62,8 +63,12 @@ function simThreat(u) {
 /** How much a unit's statuses hurt its side (positive = bad for the unit). */
 function simStatusValue(u) {
   const st = u.status || {}, turns = id => (st[id] && st[id].turns > 0 ? st[id].turns : 0);
+  const amount = id => (turns(id) ? st[id].amount || 0 : 0);
   return turns('stun') * (4 + u.stats.attack.damage) + turns('slow') * 1.5 + turns('weak') * u.stats.attack.damage * 0.35
-    - (turns('ward') ? st.ward.amount * 0.8 : 0) - turns('regen') * (st.regen ? st.regen.amount : 0) * 0.8;
+    + turns('taunt') * 0.8 + turns('exposed') * amount('exposed') * 1.5 + turns('cursed') * amount('cursed') * 1.5
+    - (turns('ward') ? st.ward.amount * 0.8 : 0) - turns('regen') * amount('regen') * 0.8
+    - turns('bark') * 2.5 - turns('haste') * 2 - turns('guarded') * 3
+    + amount('doom') * 0.9 - turns('rage') * 4 - turns('fortified') * amount('fortified') * 1.5;
 }
 
 /** Score the whole board from the heroes' side: damage and kills are good, hero wounds and deaths bad. */
@@ -91,6 +96,16 @@ function simValue() {
     const near = enemiesAlive.some(e => Hex.distance(e, trap) <= e.stats.move);
     v += trap.damage * (near ? 0.9 : 0.3);
   }
+  for (const h of battle.hallowed || []) {
+    const u = unitAt(h);
+    if (u && u.team !== h.team) v += h.damage * Math.min(h.roundsLeft, 2) * simThreat(u) * 0.8;
+    else if (u) v += Math.min(h.heal, u.maxHp - u.hp) * 0.8;
+  }
+  for (const b of battle.brambles || []) {
+    const u = unitAt(b);
+    if (u && u.team !== b.team) v += b.damage * Math.min(b.roundsLeft, 2) * simThreat(u) * 0.8;
+    else if (enemiesAlive.some(e => Hex.distance(e, b) <= 2)) v += 0.6;
+  }
   for (const fire of battle.fires) {
     const u = unitAt(fire);
     if (u) v += u.team === 'enemy' ? 3 * simThreat(u) : -4;
@@ -107,7 +122,7 @@ function simIncoming(unit, cell, enemies = livingUnits('enemy')) {
     const d = Hex.distance(e, cell);
     if (hasStatus(e, 'stun')) continue;
     const reach = (e.rootedTurns > 0 ? 0 : moveBudget(e)) + e.stats.attack.maxRange;
-    const hit = Math.max(1, Math.round(e.stats.attack.damage * (hasStatus(e, 'weak') ? RULES.weakFactor : 1)) - unit.stats.armor);
+    const hit = Math.max(1, Math.round(e.stats.attack.damage * (hasStatus(e, 'weak') ? RULES.weakFactor : 1)) - armorOf(unit));
     if (d <= reach) incoming += hit * (d <= e.stats.attack.maxRange ? 1 : 0.75);
   }
   return incoming * Math.min(1, 1.6 / Math.max(1, livingUnits('hero').length) + 0.25);
@@ -142,12 +157,14 @@ function simPosition(actor, cell, ignore = null) {
 
 /* ---- what a hero could do from a hex ---- */
 
-const SIM_SELF_SKILLS = ['whirlwind', 'song', 'secondWind'];
-const SIM_PUSH_SKILLS = ['shieldBash', 'shove'];
+const SIM_SELF_SKILLS = ['whirlwind', 'song'];
+const SIM_PUSH_SKILLS = ['shieldBash'];
 const SIM_GROUND_SKILLS = ['fireball', 'entangle'];
 
 function simAbilityCells(user, id) {
   const enemies = livingUnits('enemy');
+  const special = TALENTS[id] || ULTIMATES[id];
+  if (special && special.simCells) return special.simCells(user);
   if (SIM_SELF_SKILLS.includes(id)) return [{ c: user.c, r: user.r }];
   if (id === 'spikeTrap') return Hex.all.filter(c => enemies.some(e => Hex.distance(e, c) <= 2));
   if (SIM_GROUND_SKILLS.includes(id)) return Hex.all.filter(c => enemies.some(e => Hex.distance(e, c) <= 1));
@@ -158,18 +175,26 @@ function simAbilityCells(user, id) {
 /** Every action open to `actor` where it stands now. Each says whether its outcome depends on where the actor stands. */
 function simActions(actor) {
   const out = [];
-  if (battle.hasActed) return out;
+  const freeUltimate = actor.stats.ultimate && !actor.ultimateUsed && ULTIMATES[actor.stats.ultimate].free;
+  if (battle.hasActed) {
+    if (freeUltimate) for (const cell of simAbilityCells(actor, actor.stats.ultimate)) {
+      if (ULTIMATES[actor.stats.ultimate].canTarget(actor, cell)) out.push({ kind: 'ultimate', target: cell, posDependent: false });
+    }
+    return out;
+  }
   for (const e of livingUnits('enemy')) {
     if (canAttack(actor, e)) out.push({ kind: 'attack', target: { c: e.c, r: e.r }, posDependent: actor.stats.attack.maxRange <= 1 });
   }
   const tryAbility = (kind, id, ability) => {
     for (const cell of simAbilityCells(actor, id)) {
       if (!ability.canTarget(actor, cell)) continue;
-      out.push({ kind, target: cell, posDependent: SIM_SELF_SKILLS.includes(id) || SIM_PUSH_SKILLS.includes(id) || id === 'volley' });
+      const special = TALENTS[id] || ULTIMATES[id];
+      out.push({ kind, target: cell, posDependent: SIM_SELF_SKILLS.includes(id) || SIM_PUSH_SKILLS.includes(id) || id === 'volley' || !!(special && special.posDependent) });
     }
   };
   if (actor.cooldown <= 0) tryAbility('skill', actor.def.skill, SKILLS[actor.def.skill]);
   if (actor.stats.talent && actor.talentCooldown <= 0) tryAbility('talent', actor.stats.talent, TALENTS[actor.stats.talent]);
+  if (actor.stats.ultimate && !actor.ultimateUsed) tryAbility('ultimate', actor.stats.ultimate, ULTIMATES[actor.stats.ultimate]);
   if (potionCount() > 0 && SIM.policy !== 'naive') {
     for (const ally of livingUnits('hero')) {
       if (ally.hp <= ally.maxHp * 0.6 && canUsePotionOn(actor, ally)) out.push({ kind: 'item', target: { c: ally.c, r: ally.r }, posDependent: false });
@@ -195,6 +220,12 @@ async function simTry(actorId, cell, action) {
     if (action.kind === 'attack') await basicAttack(actor, unitAt(action.target));
     else if (action.kind === 'skill') { await SKILLS[actor.def.skill].perform(actor, action.target); cost = 1.5; }
     else if (action.kind === 'talent') { await TALENTS[actor.stats.talent].perform(actor, action.target); cost = 1.5; }
+    else if (action.kind === 'ultimate') {
+      // Once a battle: only worth it for a real swing, and less so with few enemies left.
+      const ultimate = ULTIMATES[actor.stats.ultimate], bonus = ultimate.simBonus ? ultimate.simBonus(actor, action.target) : 0;
+      await ultimate.perform(actor, action.target);
+      cost = SIM.ultimateCost - bonus;
+    }
     else if (action.kind === 'item') {
       const target = unitAt(action.target), kind = choosePotion(target);
       // A potion is worth most when it keeps a hero alive through the enemies' next turn.
@@ -205,7 +236,7 @@ async function simTry(actorId, cell, action) {
       else if (before <= danger * 1.6) cost -= 6;
     }
     const killed = new Set([...aliveBefore].filter(id => !livingUnits('enemy').some(u => u.id === id)));
-    return { value: simValue() - cost, killed, actorHp: actor.hp, actorDead: actor.dead };
+    return { value: simValue() - cost, killed, actorHp: actor.hp, actorDead: actor.dead, at: { c: actor.c, r: actor.r } };
   } catch (error) {
     simProblem('trial-error', `${action.kind} ${JSON.stringify(action.target)}: ${error && error.stack}`);
     return { value: -Infinity, killed: new Set() };
@@ -241,9 +272,10 @@ async function simHeroTurn() {
       let result = cache.get(key);
       if (!result) { result = await simTry(actor.id, cell, action); cache.set(key, result); }
       if (result.actorDead) continue;
-      consider({ score: result.value + simPosition(actor, cell, result.killed), cell, action });
+      const moves = action.kind === 'talent' && TALENTS[actor.stats.talent].movesUser;
+      consider({ score: result.value + simPosition(actor, moves ? result.at : cell, result.killed), cell, action });
       // Act from where we stand, then use the movement to step somewhere safer.
-      if (Hex.same(cell, home) && cells.length > 1) {
+      if (Hex.same(cell, home) && cells.length > 1 && !moves) {
         let after = null, afterScore = -Infinity;
         for (const c of cells) { const s = simPosition(actor, c, result.killed); if (s > afterScore) { afterScore = s; after = c; } }
         consider({ score: result.value + afterScore + 0.01, cell: home, action, after });
@@ -282,7 +314,23 @@ async function simPlay(actor, plan) {
   const token = simTurnToken();
   if (!Hex.same(plan.cell, actor)) await simClick(actor, 'move', plan.cell, token);
   if (plan.action && await simClick(actor, plan.action.kind, plan.action.target, token) && plan.action.kind === 'item') SIM.potionsDrunk++;
-  if (plan.after && !Hex.same(plan.after, actor) && simStillMyTurn(actor, token) && !battle.hasMoved) await simClick(actor, 'move', plan.after, token);
+  // The planned step may be gone (an ally raised onto it, say): then pick a fresh one below.
+  const afterOk = plan.after && !battle.hasMoved && simStillMyTurn(actor, token) && reachableFrom(actor, battle.movesLeft).has(Hex.key(plan.after)) && canStandOn(actor, plan.after);
+  if (afterOk) { if (!Hex.same(plan.after, actor)) await simClick(actor, 'move', plan.after, token); }
+  else if (plan.action && (plan.action.kind === 'talent' || plan.after) && simStillMyTurn(actor, token) && !battle.hasMoved && !actor.stuck) {
+    // Movement given back by a talent (Wind Step): use it to step somewhere better.
+    let after = null, afterScore = simPosition(actor, actor);
+    for (const node of reachableFrom(actor, battle.movesLeft).values()) {
+      if (!canStandOn(actor, node.cell)) continue;
+      const s = simPosition(actor, node.cell);
+      if (s > afterScore + 0.5) { after = node.cell; afterScore = s; }
+    }
+    if (after) await simClick(actor, 'move', after, token);
+  }
+  // A free action (Encore) leaves the turn open: plan the rest of it, or see whether it is worth using now.
+  const freeLeft = actor.stats.ultimate && !actor.ultimateUsed && ULTIMATES[actor.stats.ultimate].free;
+  const usedFree = plan.action && plan.action.kind === 'ultimate' && ULTIMATES[actor.stats.ultimate].free;
+  if ((usedFree || (freeLeft && plan.action)) && simStillMyTurn(actor, token)) return simHeroTurn();
   if (simStillMyTurn(actor, token)) { if (SIM.beat) await SIM.beat(); if (simStillMyTurn(actor, token)) await endHeroTurn(); }
 }
 

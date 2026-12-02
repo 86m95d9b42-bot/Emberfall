@@ -69,6 +69,11 @@ function commandButtons() {
       sublabel: unit.talentCooldown > 0 ? `Ready in ${unit.talentCooldown} turn${unit.talentCooldown > 1 ? 's' : ''}` : 'Ready',
       enabled: control && !battle.hasActed && unit.talentCooldown === 0,
     }] : []),
+    ...(unit && unit.stats.ultimate ? [{
+      id: 'ultimate', label: ULTIMATES[unit.stats.ultimate].name, hotkey: 'U',
+      sublabel: unit.ultimateUsed ? 'Used this battle' : 'Ultimate · once per battle',
+      enabled: control && (!battle.hasActed || !!ULTIMATES[unit.stats.ultimate].free) && !unit.ultimateUsed,
+    }] : []),
     {
       id: 'item', label: 'Potion', hotkey: 'I',
       sublabel: battle && battle.context === 'dungeon' ? `${potions} left` : 'Dungeon only',
@@ -78,7 +83,7 @@ function commandButtons() {
   ];
   return buttons.map((b, i) => ({
     ...b, active: !!battle && battle.command === b.id,
-    x: PANEL.x + 12, y: 222 + i * (buttons.length > 5 ? 44 : 50), w: PANEL.w - 24, h: buttons.length > 5 ? 40 : 44,
+    x: PANEL.x + 12, y: 222 + i * (buttons.length > 6 ? 38 : buttons.length > 5 ? 44 : 50), w: PANEL.w - 24, h: buttons.length > 6 ? 35 : buttons.length > 5 ? 40 : 44,
   }));
 }
 
@@ -241,7 +246,7 @@ canvas.addEventListener('touchend', event => {
     return;
   }
   // Skills, talents and potions: the first tap previews the target, the second confirms.
-  if (screen === 'battle' && battle && !Updater.open && !settingsOpen && !Mixer.open && heroInControl() && ['skill', 'talent', 'item'].includes(battle.command)) {
+  if (screen === 'battle' && battle && !Updater.open && !settingsOpen && !Mixer.open && heroInControl() && ['skill', 'talent', 'ultimate', 'item'].includes(battle.command)) {
     const cell = cellAtPoint(p.x, p.y);
     if (cell && battle.highlights.targets.has(Hex.key(cell)) && battle.touchArmed !== Hex.key(cell)) {
       battle.touchArmed = Hex.key(cell);
@@ -296,7 +301,7 @@ window.addEventListener('keydown', event => {
     return;
   }
   if (screen !== 'battle' || !battle) return;
-  const shortcuts = { m: () => setCommand('move'), a: () => setCommand('attack'), s: () => setCommand('skill'), i: () => setCommand('item'), t: () => setCommand('talent'),
+  const shortcuts = { m: () => setCommand('move'), a: () => setCommand('attack'), s: () => setCommand('skill'), i: () => setCommand('item'), t: () => setCommand('talent'), u: () => setCommand('ultimate'),
     e: endHeroTurn, ' ': endHeroTurn, escape: cancelCommand };
   const action = shortcuts[event.key.toLowerCase()];
   if (action) { event.preventDefault(); action(); }
