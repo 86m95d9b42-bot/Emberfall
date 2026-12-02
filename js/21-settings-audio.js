@@ -1293,6 +1293,7 @@ function drawSettings() {
   ctx.fillStyle = 'rgba(20,16,32,.98)'; ctx.fill(); ctx.strokeStyle = '#6a5a8c'; ctx.lineWidth = 2; ctx.stroke();
   UI.area(box, { onClick: () => {}, sound: false });
   drawText('Settings', box.x + 24, box.y + 40, { size: 24, color: COLOR.title, weight: 800 });
+  drawText(versionText(), box.x + 136, box.y + 38, { size: 12, color: Updater.latest ? COLOR.gold : COLOR.faint, weight: 600 });
   UI.button({ x: box.x + box.w - 100, y: box.y + 16, w: 80, h: 30 }, 'Close', { size: 13, onClick: () => { settingsOpen = false; } });
 
   const s = Settings.data, left = box.x + 24, right = box.x + 180;

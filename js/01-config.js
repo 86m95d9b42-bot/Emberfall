@@ -37,7 +37,7 @@ const CONFIG = {
 
 /** The version this copy of the game is. When you publish an update, raise it here AND in
     version.json to the same value; players running an older copy are then offered the update. */
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 const BOARD = {
   cols: 10,

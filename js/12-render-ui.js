@@ -102,6 +102,12 @@ function drawButton(button, { hovered = false, sublabel = '', hotkey = '' } = {}
 
 const CONTROLS_HINT = 'Click highlighted hexes · M move · A attack · S skill · T talent · U ultimate · I potion · E end turn · Esc cancel';
 
+/** The running version, and a newer one if the server has it (the player chose Later). */
+function versionText() {
+  const newer = Updater.latest && compareVersions(Updater.latest, APP_VERSION) > 0;
+  return `Version ${APP_VERSION}${newer ? ` · ${Updater.latest} available` : ''}`;
+}
+
 function drawMenu(now) {
   drawBackground();
   drawText('EMBERFALL', CONFIG.width / 2, 130, { size: 54, color: COLOR.title, align: 'center', weight: 800 });
@@ -121,6 +127,7 @@ function drawMenu(now) {
     drawButton(button, { hovered: button.enabled && pointInRect(pointer, button), sublabel: button.subtitle });
   }
   drawText(SAVE_STATUS_TEXT[Save.status] || '', CONFIG.width / 2, 612, { size: 12, color: COLOR.faint, align: 'center', weight: 500 });
+  drawText(versionText(), CONFIG.width - 14, CONFIG.height - 12, { size: 12, color: Updater.latest ? COLOR.gold : COLOR.faint, align: 'right', weight: 600 });
   if (Sound.ctx && Sound.ctx.state !== 'running') {
     // The browser is holding the music back until the player interacts with the page.
     const pulse = 0.55 + 0.45 * Math.sin(now / 450);

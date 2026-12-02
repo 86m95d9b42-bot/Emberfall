@@ -1,4 +1,4 @@
 {
-  "version": "1.1.0",
-  "notes": "The dungeon now ends at depth 10 with the Ember King, and beating him lets you Ascend. Five new monsters, and tougher, better-paced depths."
+  "version": "1.2.0",
+  "notes": "Every class now picks one of two talents of its own at level 5, and learns an ultimate at level 8 (once per battle, U). The Ember King is tougher to match. Dungeon levers look more like the real thing."
 }
