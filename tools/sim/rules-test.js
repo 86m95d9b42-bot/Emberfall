@@ -404,6 +404,117 @@ test('Shield Wall, Earthquake and Chain Lightning', `
   assert([a, b, c, d].every(u => u.hp < 99) && far.hp === 99, 'four in the chain, not the far one');
 `);
 
+/* ---- bounties ---- */
+
+const BOUNTY_SETUP = `
+  Settings.data.keepFloors = true;
+  party = createParty(['fighter', 'cleric', 'rogue', 'mage']);
+  generateAllFloors();
+  /** Win a fight against this group on the current floor, as if every enemy fell. */
+  function winAgainst(group) {
+    createBattle({ label: 'test', enemies: group.enemies, elite: group.elite || null, boss: null, terrain: 'room', context: 'dungeon',
+      depth: dungeon.depth, group, party, theme: dungeon.theme });
+    for (const u of battle.units) if (u.team === 'enemy') u.dead = true;
+    returnFromBattle();
+  }
+`;
+
+test('The Guild posts bounties for the floors the party knows, always with a hunt', `
+  ${BOUNTY_SETUP}
+  for (let deepest = 0; deepest <= 6; deepest += 3) {
+    party.deepest = deepest; party.offers = []; party.quests = [];
+    for (let i = 0; i < 30; i++) {
+      party.offers = []; refillOffers();
+      assert(party.offers.length === 3, 'three offers');
+      assert(party.offers.some(q => q.kind === 'hunt'), 'a hunt on the board');
+      for (const q of party.offers) {
+        assert(questTitle(q) && Number.isFinite(q.reward) && Number.isFinite(q.xp), 'well formed ' + JSON.stringify(q));
+        if (q.depth) assert(q.depth <= Math.max(1, deepest) + (q.kind === 'boss' ? 1 : 0), 'a known floor: ' + JSON.stringify(q));
+        if (q.kind === 'hunt') assert(monstersAt(q.depth).has(q.target) && ELITES[q.target], 'a local monster');
+      }
+    }
+  }
+`);
+
+test('Kill bounties are only posted while enough of that monster is left alive', `
+  ${BOUNTY_SETUP}
+  party.deepest = 1;
+  for (const floor of Object.values(party.floors))
+    for (const e of floor.entities) if (e.kind === 'enemies' && !e.boss) e.enemies = e.enemies.filter(t => t !== 'goblin');
+  for (let i = 0; i < 40; i++) { party.offers = []; refillOffers(); }
+  for (let i = 0; i < 40; i++) {
+    party.offers = []; refillOffers();
+    assert(!party.offers.some(q => q.kind === 'kill' && q.target === 'goblin'), 'no goblins left to slay');
+  }
+`);
+
+test('A hunt puts its named monster on its floor, and dropping it takes it away', `
+  ${BOUNTY_SETUP}
+  party.deepest = 2;
+  party.offers = [{ kind: 'hunt', id: 77, target: 'goblin', depth: 2, name: 'Skarr the Goblin Warchief', escort: ['archer'], count: 1, reward: 150, xp: 120 }];
+  acceptQuest(0);
+  const floor = party.floors[2];
+  let elite = floor.entities.find(e => e.elite);
+  assert(elite && elite.elite.quest === 77 && elite.enemies.join() === 'archer', 'placed with its escort');
+  const dist = distancesFrom(floor.grid, floor.start, structural);
+  assert(dist[cellKey(elite)] >= 8 && roomAt(floor, elite.x, elite.y), 'in a room, away from the ladder');
+  assert(floor.entities.filter(e => cellKey(e) === cellKey(elite)).length === 1, 'nothing else on its cell');
+  syncHunts(); assert(floor.entities.filter(e => e.elite).length === 1, 'placed once');
+  dropQuest(party.quests.findIndex(q => q.id === 77));
+  assert(!floor.entities.some(e => e.elite), 'gone when the bounty is dropped');
+`);
+
+test('A hunted monster is tougher and named, and slaying it completes the bounty', `
+  ${BOUNTY_SETUP}
+  party.deepest = 2;
+  party.offers = [{ kind: 'hunt', id: 9, target: 'orc', depth: 2, name: 'Brakka the Orc Ravager', escort: ['goblin'], count: 1, reward: 150, xp: 120 }];
+  acceptQuest(0);
+  enterFloor(2);
+  assert(/Brakka the Orc Ravager lurks/.test(explorer.message.text), 'told on arrival');
+  const group = dungeon.entities.find(e => e.elite);
+  createBattle({ label: 'test', enemies: group.enemies, elite: group.elite, boss: null, terrain: 'room', context: 'dungeon', depth: 2, group, party });
+  const boss = battle.units.find(u => u.elite), plain = scaleEnemy(createUnit('orc', { c: 0, r: 0 }), 2);
+  assert(boss && boss.name === 'Brakka the Orc Ravager', 'named');
+  assert(boss.maxHp === Math.round(plain.maxHp * ELITE.hp) && boss.stats.attack.damage === plain.stats.attack.damage + ELITE.dmg
+    && boss.stats.armor === plain.stats.armor + ELITE.armor, 'tougher');
+  const stash = party.stash.length, gold = party.gold;
+  for (const u of battle.units) if (u.team === 'enemy') u.dead = true;
+  returnFromBattle();
+  assert(questDone(party.quests[0]), 'bounty done');
+  assert(party.stash.length === stash + 1, 'dropped a magic item');
+  assert(party.gold > gold + ENEMY_REWARDS.orc.gold * 3, 'rich pickings');
+  assert(!dungeon.entities.some(e => e.elite), 'gone from the floor');
+  const claimed = claimQuest(0);
+  assert(claimed && claimed.id === 9 && !party.quests.length, 'claimed');
+`);
+
+test('Thin-the-ranks and boss bounties count only their own floor', `
+  ${BOUNTY_SETUP}
+  party.deepest = 3;
+  party.offers = [{ kind: 'clear', depth: 2, count: 3, reward: 80, xp: 64 }, { kind: 'boss', depth: 2, target: bossTypeFor(2), count: 1, reward: 180, xp: 144 }];
+  acceptQuest(0); acceptQuest(0);
+  const [clear, boss] = party.quests;
+  enterFloor(3);
+  winAgainst({ kind: 'enemies', enemies: ['goblin', 'goblin', 'goblin'], x: 0, y: 0 });
+  assert(questProgress(clear) === 0, 'not on depth 3');
+  enterFloor(2);
+  winAgainst({ kind: 'enemies', enemies: ['goblin', 'archer'], x: 0, y: 0 });
+  assert(questProgress(clear) === 2, 'two on depth 2: ' + questProgress(clear));
+  winAgainst({ kind: 'enemies', enemies: ['goblin'], boss: true, bossType: bossTypeFor(2), x: 0, y: 0 });
+  assert(questDone(clear) && questDone(boss), 'both done');
+`);
+
+test('Saved bounties survive a reload; broken ones are dropped', `
+  ${BOUNTY_SETUP}
+  party.quests = [{ kind: 'hunt', id: 4, target: 'goblin', depth: 1, name: 'Old Gnash the Goblin Warchief', escort: [], count: 1, reward: 120, xp: 96, base: 0 },
+    { kind: 'clear', depth: 3, count: 7, reward: 100, xp: 80, base: 0 }, { kind: 'hunt', id: 5, target: 'nobody', depth: 1, name: 'x', escort: [], count: 1 }];
+  const back = restoreParty(JSON.parse(JSON.stringify({ ...party, floors: packFloors(party.floors) })));
+  assert(back.quests.length === 2 && back.quests[0].name === 'Old Gnash the Goblin Warchief', 'kept the good ones');
+  assert(back.nextQuestId >= 4 && Array.isArray(back.stats.hunts) && back.stats.depthKills, 'stats ready');
+  const old = restoreParty({ ...JSON.parse(JSON.stringify(party)), stats: { kills: {}, bosses: 2 }, quests: [{ kind: 'boss', count: 1, reward: 100, xp: 80, base: 1 }] });
+  assert(old.quests.length === 1 && questTitle(old.quests[0]) === 'Defeat a floor boss', 'an older boss bounty still reads');
+`);
+
 (async () => {
   let failed = 0;
   for (const { name, body } of tests) {

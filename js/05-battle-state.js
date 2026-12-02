@@ -112,7 +112,7 @@ function ambushSpawnCells(tiles, count) {
 
 function createBattle(encounter) {
   Guard.recoveries = 0;
-  const ambush = !!encounter.ambush && !encounter.boss && !encounter.map;
+  const ambush = !!encounter.ambush && !encounter.boss && !encounter.elite && !encounter.map;
   battle = {
     encounter,
     context: encounter.context || 'test',
@@ -171,6 +171,18 @@ function createBattle(encounter) {
     battle.units.push(boss);
     const taken = spawnCells.findIndex(s => Hex.same(s, cell));
     if (taken >= 0) spawnCells.splice(taken, 1);
+  }
+  if (encounter.elite) {                          // a bounty's special monster: a tougher, named version of a local one
+    const cell = ambush ? spawnCells.shift() : takeRandom(spawnCells);
+    if (cell) {
+      const elite = scaleEnemy(createUnit(encounter.elite.type, cell), encounter.depth || 1);
+      elite.hp = elite.maxHp = Math.round(elite.maxHp * ELITE.hp);
+      elite.stats.attack.damage += ELITE.dmg;
+      elite.stats.armor += ELITE.armor;
+      elite.name = encounter.elite.name;
+      elite.elite = true;
+      battle.units.push(elite);
+    }
   }
   for (const type of encounter.enemies) {
     const cell = ambush ? spawnCells.shift() : takeRandom(spawnCells);

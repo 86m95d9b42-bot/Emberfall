@@ -5,6 +5,7 @@
  *
  *   node tools/sim/sim.js battle   [--depth 3] [--level 3] [--runs 300] [--boss ogre|lich|spiderQueen|any] [--lineup fighter,rogue,ranger,mage]
  *   node tools/sim/sim.js depths   [--from 1] [--to 10] [--runs 200]        win rate of normal fights and bosses at each depth
+ *   node tools/sim/sim.js elites   [--from 1] [--to 10] [--runs 200]        win rate against a bounty's elite monster and its escort
  *   node tools/sim/sim.js classes  [--depth 4] [--level 4] [--runs 1200]    how each class does in random parties
  *   node tools/sim/sim.js enemies  [--depth 4] [--level 4] [--runs 200]     how dangerous each enemy is
  *   node tools/sim/sim.js talents  [--depth 8] [--level 6] [--runs 300] [--class monk,bard]   each class talent against none
@@ -80,8 +81,15 @@ function simParty(lineup, level, depth) {
 }
 
 /** A dungeon battle like the ones on a floor at this depth. */
-function simEncounter(depth, { boss = null, enemies = null } = {}) {
+function simEncounter(depth, { boss = null, enemies = null, elite = false } = {}) {
   const theme = themeFor(depth).id;
+  if (elite) {                                   // what a hunt bounty puts on the floor (see QUEST_TEMPLATES)
+    const type = pick([...monstersAt(depth)].filter(t => ELITES[t]));
+    const escort = rollEnemyGroup(depth).filter(t => t !== type).slice(0, depth < 3 ? 1 : 2);
+    const group = { kind: 'enemies', elite: { type, name: 'Elite ' + type, quest: 0 }, enemies: escort };
+    return { label: 'Depth ' + depth + ' elite ' + type + '+' + escort.join('+'), enemies: escort, elite: group.elite, boss: null,
+      terrain: 'room', theme, party, depth, context: 'dungeon', group };
+  }
   if (boss) {
     const type = boss === 'any' || boss === true ? bossTypeFor(depth) : boss;
     return { label: 'Depth ' + depth + ' boss ' + type, enemies: bossEscort(depth, type), boss: { type, cell: { c: 7, r: 2 }, hp: bossHp(depth, type) },
@@ -93,16 +101,16 @@ function simEncounter(depth, { boss = null, enemies = null } = {}) {
 }
 `;
 
-async function fightMany(game, { runs, depth, level, lineup, boss, enemies, randomLineup }) {
+async function fightMany(game, { runs, depth, level, lineup, boss, enemies, randomLineup, elite }) {
   game.run(SETUP);
   const results = [];
   for (let i = 0; i < runs; i++) {
     const cls = randomLineup ? game.run('[...CLASS_ORDER].sort(() => Math.random() - 0.5).slice(0, 4)') : lineup;
-    game.ctx.__opts = { cls, level, depth, boss, enemies };
+    game.ctx.__opts = { cls, level, depth, boss, enemies, elite };
     const result = await game.run(`(async () => {
       const o = __opts;
       simParty(o.cls, o.level, o.depth);
-      const enc = simEncounter(o.depth, { boss: o.boss, enemies: o.enemies });
+      const enc = simEncounter(o.depth, { boss: o.boss, enemies: o.enemies, elite: o.elite });
       const r = await simFight(() => startBattle(enc));
       if (r) r.lineup = o.cls;
       return r;
@@ -170,6 +178,18 @@ const MODES = {
       console.log(`${pad(depth, 6)} ${pad(level, 6)} |       ${pct(n.win)}  ${num(n.rounds).padStart(5)}   ${pct(n.hpLeft)}  ${num(n.lost, 2)} |     ${pct(b.win)}  ${num(b.rounds).padStart(5)}   ${pct(b.hpLeft)}  ${num(b.lost, 2)}`);
     }
     if (args.json) console.log(JSON.stringify(rows));
+    return reportProblems(game);
+  },
+
+  async elites() {
+    const from = Number(args.from || 1), to = Number(args.to || 10), runs = Number(args.runs || 200);
+    const game = newGame();
+    console.log(`depth  level  | elite: win  rounds  hp-left lost   (${runs} fights each, ${defaultLineup().join('/')})`);
+    for (let depth = from; depth <= to; depth++) {
+      const level = levelFor(depth);
+      const e = summarise(await fightMany(game, { runs, depth, level, lineup: defaultLineup(), elite: true }));
+      console.log(`${pad(depth, 6)} ${pad(level, 6)} |        ${pct(e.win)}  ${num(e.rounds).padStart(5)}   ${pct(e.hpLeft)}  ${num(e.lost, 2)}`);
+    }
     return reportProblems(game);
   },
 

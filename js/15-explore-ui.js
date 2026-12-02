@@ -198,7 +198,7 @@ const PARCH = {
 
 const MAP_COLORS = {
   door: '#7a4a22', gate: '#5a5e6a', secret: '#7a3fb0', pillar: '#6a5236',
-  enemies: '#b3261e', boss: '#d4561a', chest: '#d9a21c', fountain: '#2a78b8', stairs: '#3a2614', exit: '#2f8a3a',
+  enemies: '#b3261e', boss: '#d4561a', elite: '#e0a81c', chest: '#d9a21c', fountain: '#2a78b8', stairs: '#3a2614', exit: '#2f8a3a',
   shrine: '#7a3fb0', merchant: '#1f8a78', trap: '#b0207a', lever: '#c07a18', leverPulled: '#2f8a3a', party: '#ffffff',
 };
 
@@ -248,6 +248,14 @@ function drawMapIcon(kind, cx, cy, s, opts = {}) {
       ctx.fillStyle = MAP_COLORS.enemies; ctx.beginPath();
       ctx.moveTo(cx - r, cy - r * 1.1); ctx.lineTo(cx - r * 0.45, cy - r * 0.45); ctx.lineTo(cx + r * 0.45, cy - r * 0.45); ctx.lineTo(cx + r, cy - r * 1.1);
       ctx.lineTo(cx + r * 0.9, cy + r * 0.2); ctx.quadraticCurveTo(cx, cy + r * 1.3, cx - r * 0.9, cy + r * 0.2); ctx.closePath(); ctx.fill(); ctx.stroke();
+      return;
+    }
+    case 'elite': {                                                         // a bounty's monster: a horned head on a gold disc
+      blob(MAP_COLORS.elite, r * 1.45);
+      const q = r * 0.78;
+      ctx.fillStyle = MAP_COLORS.enemies; ctx.beginPath();
+      ctx.moveTo(cx - q, cy - q * 1.1); ctx.lineTo(cx - q * 0.45, cy - q * 0.45); ctx.lineTo(cx + q * 0.45, cy - q * 0.45); ctx.lineTo(cx + q, cy - q * 1.1);
+      ctx.lineTo(cx + q * 0.9, cy + q * 0.2); ctx.quadraticCurveTo(cx, cy + q * 1.3, cx - q * 0.9, cy + q * 0.2); ctx.closePath(); ctx.fill(); ctx.stroke();
       return;
     }
     case 'boss': {                                                          // a star
@@ -389,7 +397,7 @@ function drawPartyMap(ox, oy, s, x0, y0, x1, y1, now, bg) {
   }
   for (const ent of dungeon.entities) {
     if (ent.x < xa - 1 || ent.x > xb + 1 || ent.y < ya - 1 || ent.y > yb + 1 || !seen(ent.x, ent.y) || ent.hidden) continue;
-    const kind = ent.kind === 'enemies' && ent.boss ? 'boss' : ent.kind === 'lever' && ent.pulled ? 'leverPulled' : ent.kind;
+    const kind = ent.kind === 'enemies' && ent.boss ? 'boss' : ent.kind === 'enemies' && ent.elite ? 'elite' : ent.kind === 'lever' && ent.pulled ? 'leverPulled' : ent.kind;
     drawMapIcon(kind, ent.x * s + s / 2, ent.y * s + s / 2, s, { color: ent.color });
   }
   const pose = viewPose(now);
@@ -502,7 +510,7 @@ function drawFullMap(now) {
     ['party', 'Your party'], ['ground:floor', 'Corridor'], ['ground:room', 'Room'], ['ground:wall', 'Wall'],
     ['door', 'Wooden door'], ['locked', 'Locked door'], ['key', 'Key'], ['gate', 'Iron gate'],
     ['lever', 'Lever (raises a gate)'], ['pillar', 'Pillar'], ['secret', 'Cracked wall'], ['stairs', 'Stairs down'],
-    ['boss', 'Floor boss'], ['enemies', 'Monsters'], ['chest', 'Treasure chest'], ['fountain', 'Healing fountain'],
+    ['boss', 'Floor boss'], ['elite', 'Bounty monster'], ['enemies', 'Monsters'], ['chest', 'Treasure chest'], ['fountain', 'Healing fountain'],
     ['shrine', 'Shrine'], ['merchant', 'Merchant'], ['trap', 'Spotted trap'], ['exit', 'Ladder home'],
   ];
   legend.forEach(([kind, name], i) => {

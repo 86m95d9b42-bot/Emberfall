@@ -962,17 +962,23 @@ const RANK_OFFSET = 0.22;
  */
 function groupRanks(group) {
   if (group.boss) return [group.enemies.slice(0, 2), [group.bossType || 'ogre']];
+  if (group.elite) return [group.enemies.slice(0, 2), [group.elite.type]];       // a bounty's monster stands in front
   const shown = group.enemies.slice(0, 4);
   return [shown.slice(2, 4), shown.slice(0, 2)];
 }
 
 /** One rank of a group. The back rank stands a little wider so it shows past the front rank. */
-function paintEnemyRank(g, w, h, types, back) {
+function paintEnemyRank(g, w, h, types, back, elite = false) {
   // Both ranks fit inside one tile (a corridor is one tile wide): the sprite is 220 px, about 1.6 tiles.
   const slots = types.length === 1 ? [[0.5, -1]] : back ? [[0.27, 1], [0.73, -1]] : [[0.4, 1], [0.6, -1]];
   types.forEach((type, i) => {
-    const size = 1.67 * (UNIT_TYPES[type].size || 1);
+    const size = 1.67 * (UNIT_TYPES[type].size || 1) * (elite ? 1.2 : 1);
     const x = slots[i][0] * w, facing = slots[i][1];
+    if (elite) {                                                  // a bounty's monster: a gold aura marks it out
+      softGlow(g, x, h - 4 - 22 * size, 30 * size, 'rgba(255,200,70,.5)');
+      g.strokeStyle = 'rgba(255,210,90,.85)'; g.lineWidth = 2.5;
+      g.beginPath(); g.ellipse(x, h - 4, 16 * size, 5 * size, 0, 0, TAU); g.stroke();
+    }
     g.fillStyle = 'rgba(0,0,0,.35)';
     g.beginPath(); g.ellipse(x, h - 4, 13 * size, 4 * size, 0, 0, TAU); g.fill();
     g.save(); g.translate(x, h - 4); g.scale(size * facing, size); drawFigure(g, LOOKS[type]); g.restore();
@@ -1261,8 +1267,8 @@ function spriteFor(entity) {
   const [backTypes, frontTypes] = groupRanks(entity);
   const rank = (types, back) => {
     if (!types.length) return null;
-    const [w, h] = entity.boss && !back ? [240, 150] : [220, 120];
-    return makeSprite(w, h, g => paintEnemyRank(g, w, h, types, back));
+    const big = (entity.boss || entity.elite) && !back, [w, h] = big ? [240, 150] : [220, 120];
+    return makeSprite(w, h, g => paintEnemyRank(g, w, h, types, back, !!entity.elite && !back));
   };
   return (entity.sprite = { ranks: [rank(backTypes, true), rank(frontTypes, false)] });
 }

@@ -178,7 +178,7 @@ function createParty(lineup = CLASSIC_LINEUP, names = []) {
     items: { potion: 2, greater: 0, recall: 1 },
     deepest: 0, buffs: {}, quests: [], offers: [], floors: {},
     ascension: 0, victories: 0, lastVictory: null,
-    stats: { kills: {}, bosses: 0, chests: 0, battles: 0, wipes: 0 },
+    stats: { kills: {}, bosses: 0, chests: 0, battles: 0, wipes: 0, depthKills: {}, bossesAt: {}, hunts: [] }, nextQuestId: 1,
   };
   lineup.forEach((cls, i) => {
     const hero = makeHero(fresh, cls, 1, names[i]);
@@ -207,10 +207,18 @@ function restoreParty(saved) {
   merged.ascension = Math.max(0, Math.floor(Number(saved.ascension) || 0));
   merged.victories = Math.max(0, Math.floor(Number(saved.victories) || 0));
   // bounties: keep only well-formed ones, at most three taken and three posted
-  const validQuest = q => q && typeof q === 'object' && ['kill', 'boss', 'chests', 'depth'].includes(q.kind)
-    && Number.isFinite(q.count) && q.count > 0 && (q.kind !== 'kill' || !!UNIT_TYPES[q.target]);
+  const atDepth = d => Number.isInteger(d) && d >= 1 && d <= FINAL_DEPTH;
+  const validQuest = q => q && typeof q === 'object' && ['kill', 'boss', 'chests', 'depth', 'clear', 'hunt'].includes(q.kind)
+    && Number.isFinite(q.count) && q.count > 0 && (q.kind !== 'kill' || !!UNIT_TYPES[q.target])
+    && (q.kind !== 'clear' || atDepth(q.depth))
+    && (q.kind !== 'boss' || q.depth === undefined || (atDepth(q.depth) && !!UNIT_TYPES[q.target]))
+    && (q.kind !== 'hunt' || (atDepth(q.depth) && !!UNIT_TYPES[q.target] && typeof q.name === 'string' && Number.isFinite(q.id)
+      && Array.isArray(q.escort) && q.escort.every(t => UNIT_TYPES[t])));
   merged.quests = (Array.isArray(saved.quests) ? saved.quests : []).filter(validQuest).slice(0, 3);
   merged.offers = (Array.isArray(saved.offers) ? saved.offers : []).filter(validQuest).slice(0, 3);
+  for (const key of ['depthKills', 'bossesAt']) if (!merged.stats[key] || typeof merged.stats[key] !== 'object') merged.stats[key] = {};
+  if (!Array.isArray(merged.stats.hunts)) merged.stats.hunts = [];
+  merged.nextQuestId = Math.max(1, Math.floor(Number(saved.nextQuestId) || 1), ...[...merged.quests, ...merged.offers].map(q => q.id || 0));
   const repair = h => {
     const base = makeHero(fresh, h.cls);
     const hero = { ...base, ...h, equipment: { ...base.equipment, ...h.equipment } };
@@ -555,42 +563,138 @@ function dismissHero(id) {
   Save.request();
 }
 
-/* ---- quests (bounties at the Adventurers' Guild) ---- */
+/* ---- quests (bounties at the Adventurers' Guild) ----
+   Bounties are about the floors the party knows: slay a kind of monster that lives there, thin the
+   ranks on a floor already visited, put down a named floor boss, or hunt a special monster that
+   waits on one floor (an elite: a tougher, named version of a local monster, not a boss).
+   Each quest counts from a stat that only grows (see questStat), measured from where it stood when
+   the quest was taken (q.base). With kept floors, beaten monsters stay beaten, so a bounty is only
+   posted when enough of its monsters are still alive. */
+
+/** Titles for the special monsters a hunt can ask for, by the monster they are a version of. */
+const ELITES = {
+  goblin: 'Goblin Warchief', archer: 'Bone Sniper', orc: 'Orc Ravager', shaman: 'Hexmother', spider: 'Brood Mother',
+  ghost: 'Wailing Wraith', bloat: 'Plague Abomination', sapper: 'Mad Sapper', gravehook: 'Grave Warden', lurker: 'Mire Horror',
+  imp: 'Imp Firelord', troll: 'Troll Chieftain', zombie: 'Rotting Colossus', siren: 'Siren Matriarch', golem: 'Cinder Colossus',
+};
+const ELITE_NAMES = ['Skarr', 'Vexmaw', 'Old Gnash', 'Brakka', 'Thrumm', 'Ilsev', 'Mother Mal', 'Grimtooth', 'Ashka', 'Rendvar',
+  'Korrin', 'Sablejaw', 'Murk', 'Hollow Tom', 'Zevra', 'Bloodnail', 'Orrek', 'Cinderfang', 'Wretch', 'Ulgra'];
+/** How much tougher an elite is than the monster it is a version of. */
+const ELITE = { hp: 2.5, dmg: 2, armor: 1, rewards: 5 };
+
+/** Every kind of monster that can turn up on a floor at this depth (its warbands, natives and packs). */
+function monstersAt(depth) {
+  const theme = themeFor(depth), highest = Math.min(ENEMY_GROUPS.length - 1, depth * 2 + 2);
+  const lowest = Math.min(highest, Math.max(0, depth * 2 - 5)), out = new Set([...theme.natives, ...(theme.pack || [])]);
+  for (let i = lowest; i <= highest; i++) for (const type of ENEMY_GROUPS[i]) out.add(type);
+  return out;
+}
+
+/** Depths (from 1 to `upTo`) where this kind of monster turns up. */
+const depthsWith = (type, upTo) => Array.from({ length: upTo }, (_, i) => i + 1).filter(d => monstersAt(d).has(type));
+const depthRange = list => (list.length === 1 ? `depth ${list[0]}` : `depths ${list[0]}–${list[list.length - 1]}`);
+
+/**
+ * How many monsters matching `test` are still alive on these floors. Floors that aren't kept (or not
+ * made yet) will be made fresh, so they always have plenty.
+ */
+function monstersLeft(depths, test = () => true, p = party) {
+  if (!keepFloors()) return Infinity;
+  let n = 0;
+  for (const d of depths) {
+    const floor = p.floors && p.floors[d];
+    if (!floor) return Infinity;
+    for (const e of floor.entities) if (e.kind === 'enemies' && !e.elite) n += e.enemies.filter(test).length;
+  }
+  return n;
+}
+
+const bossAlive = (depth, p = party) => !keepFloors() || !p.floors || !p.floors[depth] || p.floors[depth].entities.some(e => e.kind === 'enemies' && e.boss);
+
+/** The floors the party is on or has been on (at least the first). */
+const knownDepths = (p = party) => Array.from({ length: Math.max(1, Math.min(FINAL_DEPTH, p.deepest)) }, (_, i) => i + 1);
 
 const QUEST_TEMPLATES = [
-  d => ({ kind: 'kill', target: 'goblin', count: randInt(5, 8) + d, reward: 40 + d * 15 }),
-  d => ({ kind: 'kill', target: 'archer', count: randInt(3, 5) + d, reward: 55 + d * 15 }),
-  d => ({ kind: 'kill', target: 'orc', count: randInt(2, 3) + Math.floor(d / 2), reward: 80 + d * 20 }),
-  d => ({ kind: 'boss', count: 1, reward: 120 + d * 30 }),
-  d => ({ kind: 'chests', count: randInt(3, 5), reward: 50 + d * 10 }),
-  d => ({ kind: 'depth', count: Math.max(2, d + 1), reward: 90 + d * 30 }),
+  { weight: 3, make: p => {                                                       // slay a kind of monster from the floors you know
+    const reach = Math.min(FINAL_DEPTH, Math.max(1, p.deepest) + 1);
+    const types = [...new Set(Array.from({ length: reach }, (_, i) => [...monstersAt(i + 1)]).flat())].filter(t => ENEMY_REWARDS[t]);
+    const target = pick(types), r = ENEMY_REWARDS[target];
+    const count = Math.max(3, Math.round(70 / r.xp) + randInt(0, 2));
+    if (monstersLeft(depthsWith(target, reach), t => t === target, p) < count + 1) return null;
+    return { kind: 'kill', target, count, reward: Math.round(20 + count * r.gold * 2.5) };
+  } },
+  { weight: 3, make: p => {                                                       // hunt a named special monster
+    const known = knownDepths(p), depth = known[Math.max(0, known.length - randInt(1, 3))];
+    const type = pick([...monstersAt(depth)].filter(t => ELITES[t]));
+    if (!type) return null;
+    const escort = rollEnemyGroup(depth).filter(t => t !== type).slice(0, depth < 3 ? 1 : 2);
+    const used = new Set([...p.offers, ...p.quests].filter(q => q.kind === 'hunt').map(q => q.name.split(' the ')[0]));
+    const name = `${pick(ELITE_NAMES.filter(n => !used.has(n)))} the ${ELITES[type]}`;
+    p.nextQuestId = (p.nextQuestId || 1) + 1;
+    return { kind: 'hunt', id: p.nextQuestId, target: type, depth, name, escort, count: 1, reward: 90 + depth * 30 };
+  } },
+  { weight: 2, make: p => {                                                       // thin the ranks on a floor you've been on
+    const known = knownDepths(p), depth = known[Math.max(0, known.length - randInt(1, 3))];
+    const count = randInt(6, 9) + Math.floor(depth / 2);
+    if (monstersLeft([depth], undefined, p) < count + 2) return null;
+    return { kind: 'clear', depth, count, reward: 30 + count * (6 + depth * 2) };
+  } },
+  { weight: 1, make: p => {                                                       // a named floor boss, still alive
+    const depth = Math.min(FINAL_DEPTH - 1, Math.max(1, p.deepest) + randInt(0, 1));
+    if (!bossAlive(depth, p)) return null;
+    return { kind: 'boss', depth, target: bossTypeFor(depth), count: 1, reward: 120 + depth * 30 };
+  } },
+  { weight: 1, make: () => ({ kind: 'chests', count: randInt(3, 5), reward: 50 + Math.max(1, party.deepest) * 10 }) },
+  { weight: 1, make: p => ({ kind: 'depth', count: Math.max(2, p.deepest + 1), reward: 90 + Math.max(1, p.deepest) * 30 }) },
 ];
 
 function questTitle(q) {
   if (q.kind === 'kill') return `Slay ${q.count} ${UNIT_TYPES[q.target].name}s`;
-  if (q.kind === 'boss') return 'Defeat a floor boss';
+  if (q.kind === 'hunt') return `Hunt ${q.name}`;
+  if (q.kind === 'clear') return `Thin the ranks: slay ${q.count} monsters on depth ${q.depth}`;
+  if (q.kind === 'boss') return q.depth ? `Slay the ${UNIT_TYPES[q.target].name} of depth ${q.depth}` : 'Defeat a floor boss';
   if (q.kind === 'chests') return `Open ${q.count} treasure chests`;
   return `Reach depth ${q.count}`;
 }
 
+const withArticle = name => `${/^[AEIOU]/.test(name) ? 'An' : 'A'} ${name}`;
+
+/** Where to look, for the line under the title (shorter once taken, where progress shares the line). */
+function questWhere(q, taken = false) {
+  if (q.kind === 'kill') return `Found on ${depthRange(depthsWith(q.target, Math.min(FINAL_DEPTH, Math.max(1, party.deepest) + 1)))}`;
+  if (q.kind === 'hunt') return `${withArticle(UNIT_TYPES[q.target].name)} on depth ${q.depth}${taken ? '' : ' · drops rare loot'}`;
+  if (q.kind === 'boss' && q.depth) return `Guards the stairs on depth ${q.depth}`;
+  return '';
+}
+
+/** What the bounty pays, for the line under the title. */
+const questReward = q => `${q.reward}g, ${q.xp} XP each`;
+
 function questStat(q, p = party) {
   const s = p.stats;
   if (q.kind === 'kill') return s.kills[q.target] || 0;
-  if (q.kind === 'boss') return s.bosses || 0;
+  if (q.kind === 'hunt') return (s.hunts || []).includes(q.id) ? 1 : 0;
+  if (q.kind === 'clear') return (s.depthKills || {})[q.depth] || 0;
+  if (q.kind === 'boss') return q.depth ? (s.bossesAt || {})[q.depth] || 0 : s.bosses || 0;
   if (q.kind === 'chests') return s.chests || 0;
   return p.deepest;
 }
 
 const questProgress = q => Math.min(q.count, questStat(q) - (q.kind === 'depth' ? 0 : q.base));
 const questDone = q => questProgress(q) >= q.count;
+const questKey = q => `${q.kind}:${q.target || ''}:${q.depth || ''}`;
 
 function refillOffers() {
-  const depth = Math.max(1, party.deepest);
   let guard = 0;
-  while (party.offers.length < 3 && guard++ < 50) {
-    const q = pick(QUEST_TEMPLATES)(depth);
-    const key = `${q.kind}:${q.target || ''}`;
-    if ([...party.offers, ...party.quests].some(o => `${o.kind}:${o.target || ''}` === key)) continue;
+  const total = QUEST_TEMPLATES.reduce((s, t) => s + t.weight, 0);
+  while (party.offers.length < 3 && guard++ < 80) {
+    // A hunt on the board whenever there isn't one going: the board's headline job.
+    const hunting = [...party.offers, ...party.quests].some(q => q.kind === 'hunt');
+    let template = !hunting && guard < 20 ? QUEST_TEMPLATES[1] : null;
+    for (let roll = Math.random() * total; !template;) for (const t of QUEST_TEMPLATES) if ((roll -= t.weight) <= 0) { template = t; break; }
+    const q = template.make(party);
+    if (!q) continue;
+    if ([...party.offers, ...party.quests].some(o => questKey(o) === questKey(q))) continue;
     if (q.kind === 'depth' && (q.count <= party.deepest || q.count > FINAL_DEPTH)) continue;
     q.xp = Math.round(q.reward * 0.8);
     party.offers.push(q);
@@ -603,6 +707,7 @@ function acceptQuest(index) {
   q.base = questStat(q);
   party.quests.push(q);
   refillOffers();
+  syncHunts();
   Save.request();
 }
 
@@ -621,8 +726,50 @@ function dropQuest(index) {
   const [q] = party.quests.splice(index, 1);
   if (q) { delete q.base; party.offers.unshift(q); party.offers = party.offers.slice(0, 3); }
   refillOffers();
+  syncHunts();
   Save.request();
 }
+
+/* ---- hunts: the special monster waits on its floor while the bounty is taken ---- */
+
+/** The monster group a hunt puts on its floor. */
+const huntGroup = (q, cell) => ({ kind: 'enemies', elite: { type: q.target, name: q.name, quest: q.id }, enemies: [...q.escort], ...cell, rx: cell.x, ry: cell.y });
+
+/** A quiet room cell far from where the party arrives, where nothing else stands. */
+function huntLair(floor) {
+  const dist = distancesFrom(floor.grid, floor.start, structural), taken = new Set(floor.entities.map(cellKey));
+  const cells = [];
+  for (const room of floor.rooms.slice(1)) {
+    for (let y = room.y; y < room.y + room.h; y++) for (let x = room.x; x < room.x + room.w; x++) {
+      const k = cellKey({ x, y });
+      if (floor.grid[y][x] === MAP.FLOOR && !taken.has(k) && !(floor.blocked && floor.blocked.has(k)) && dist[k] >= 8) cells.push({ x, y, d: dist[k] });
+    }
+  }
+  if (!cells.length) return null;
+  cells.sort((a, b) => b.d - a.d);
+  const { x, y } = pick(cells.slice(0, Math.max(1, Math.ceil(cells.length / 2))));
+  return { x, y };
+}
+
+/** Put each taken hunt's monster on its floor, and take away any whose bounty was dropped. */
+function syncHuntsOn(floor, p = party) {
+  if (!floor) return;
+  const wanted = p.quests.filter(q => q.kind === 'hunt' && q.depth === floor.depth && !questDone(q));
+  floor.entities = floor.entities.filter(e => !e.elite || wanted.some(q => q.id === e.elite.quest));
+  for (const q of wanted) {
+    if (floor.entities.some(e => e.elite && e.elite.quest === q.id)) continue;
+    const lair = huntLair(floor);
+    if (lair) floor.entities.push(huntGroup(q, lair));
+  }
+}
+
+function syncHunts(p = party) {
+  for (const floor of Object.values(p.floors || {})) syncHuntsOn(floor, p);
+  if (dungeon && !Object.values(p.floors || {}).includes(dungeon)) syncHuntsOn(dungeon, p);
+}
+
+/** A hunt still waiting on this floor, for the message when the party arrives. */
+const huntHere = depth => party.quests.find(q => q.kind === 'hunt' && q.depth === depth && !questDone(q)) || null;
 
 /* ---- the ending: the Ember King falls, and the party may Ascend ----
    Ascending starts the climb again from depth 1 with the same heroes, gear and gold, against

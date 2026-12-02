@@ -523,10 +523,11 @@ const FACILITY_VIEWS = {
     if (!party.quests.length) drawText('None taken. Pick one from the board below.', SHOP.contentX, 212, { size: 13, color: COLOR.muted, weight: 500 });
     party.quests.forEach((q, i) => {
       const y = 194 + i * 58, done = questDone(q);
-      drawRow(y, { icon: 'bounty', title: questTitle(q), detail: `Progress ${Math.max(0, questProgress(q))}/${q.count} · Reward ${q.reward}g and ${q.xp} XP each`, highlight: done });
+      const where = !done && questWhere(q, true);
+      drawRow(y, { icon: 'bounty', title: questTitle(q), detail: [`${done ? 'Done' : 'Progress'} ${Math.max(0, questProgress(q))}/${q.count}`, where, questReward(q)].filter(Boolean).join(' · '), highlight: done });
       UI.button({ x: 784, y: y + 10, w: 104, h: 34 }, done ? 'Claim' : 'In progress', {
         enabled: done, kind: done ? 'primary' : 'normal', size: 13,
-        onClick: () => { const c = claimQuest(i); if (c) shopSay('Proof accepted. Here\'s your coin.', `Bounty complete! +${c.reward} gold, +${c.xp} XP each.`); },
+        onClick: () => { const c = claimQuest(i); if (c) shopSay(c.kind === 'hunt' ? `So ${c.name} is dead at last. The whole town will drink to that.` : 'Proof accepted. Here\'s your coin.', `Bounty complete! +${c.reward} gold, +${c.xp} XP each.`); },
       });
       UI.button({ x: 894, y: y + 10, w: 40, h: 34 }, '✕', {
         size: 13, tip: { title: 'Abandon bounty', body: 'Remove it from your list. No penalty.' },
@@ -536,11 +537,11 @@ const FACILITY_VIEWS = {
     drawSectionLabel('POSTED ON THE BOARD', 384);
     party.offers.forEach((q, i) => {
       const y = 392 + i * 58;
-      drawRow(y, { icon: 'bounty', title: questTitle(q), detail: `Reward ${q.reward}g and ${q.xp} XP each` });
+      drawRow(y, { icon: 'bounty', title: questTitle(q), detail: [questWhere(q), questReward(q)].filter(Boolean).join(' · ') });
       UI.button({ x: 808, y: y + 10, w: 126, h: 34 }, 'Accept', {
         enabled: party.quests.length < 3, kind: 'primary', size: 13,
         tip: party.quests.length >= 3 ? { title: 'Too many bounties', body: 'Finish or abandon one first (three at a time).' } : null,
-        onClick: () => { acceptQuest(i); shopSay('It\'s yours. Don\'t die before you collect.', 'Bounty accepted.'); },
+        onClick: () => { const hunt = q.kind === 'hunt'; acceptQuest(i); shopSay(hunt ? `${q.name} was last seen on depth ${q.depth}. It won't come quietly.` : 'It\'s yours. Don\'t die before you collect.', 'Bounty accepted.'); },
       });
     });
   },

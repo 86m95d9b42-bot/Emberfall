@@ -122,6 +122,7 @@ const bossHp = (depth, type = 'ogre') => Math.round((SCALING.bossHpBase + depth 
 
 function groupName(group) {
   if (group.boss) return `${UNIT_TYPES[group.bossType || 'ogre'].name} and escort`;
+  if (group.elite) return group.enemies.length ? `${group.elite.name} and escort` : group.elite.name;
   const counts = {};
   for (const type of group.enemies) counts[type] = (counts[type] || 0) + 1;
   return Object.entries(counts)
@@ -773,6 +774,7 @@ function enterFloor(depth) {
   const dir = Math.max(0, STEP.findIndex(([dx, dy]) => !isSolid(x + dx, y + dy)));   // face an open side
   explorer = { x, y, dir, angle: dir * Math.PI / 2, anim: null, queued: null, transition: null, message: null, bump: 0 };
   const back = dungeon.entities.some(e => e.kind === 'exit');                 // a kept floor the party has been on before
+  syncHuntsOn(dungeon);                                                       // a bounty's special monster waits here
   if (!back) dungeon.entities.unshift({ kind: 'exit', x, y, rx: x, ry: y });  // the ladder home
   party.deepest = Math.max(party.deepest, depth);
   revealAround();
@@ -780,10 +782,12 @@ function enterFloor(depth) {
   Tutorial.trigger('explore');
   const theme = themeById(dungeon.theme);
   const first = depth === 1 || themeFor(depth - 1).id !== theme.id;
-  if (back) showMessage(`Depth ${depth}, just as the party left it. The ladder home is here.`, 3800);
-  else showMessage(depth === 1 ? 'The party enters the dungeon. Find the stairs down.'
+  const hunt = huntHere(depth), huntNote = hunt ? ` ${hunt.name} lurks somewhere on this floor.` : '';
+  if (back) showMessage(`Depth ${depth}, just as the party left it. The ladder home is here.${huntNote}`, hunt ? 5200 : 3800);
+  else showMessage((depth === 1 ? 'The party enters the dungeon. Find the stairs down.'
     : isFinalDepth(depth) ? `Depth ${depth}, the bottom of the dungeon. The Ember King waits in his throne room. A ladder behind you leads home.`
-    : first ? `Depth ${depth}: ${theme.name}. A ladder behind you leads home.` : `Depth ${depth}. A ladder behind you leads home.`, isFinalDepth(depth) ? 5200 : 3800);
+    : first ? `Depth ${depth}: ${theme.name}. A ladder behind you leads home.` : `Depth ${depth}. A ladder behind you leads home.`) + huntNote,
+    isFinalDepth(depth) || hunt ? 5200 : 3800);
   Save.request();
 }
 
@@ -1031,7 +1035,7 @@ function finishStep() {
 /** Awake groups (close by walking distance) usually step toward the party. */
 function moveEnemyGroups() {
   const dist = distancesFrom(dungeon.grid, explorer);
-  const groups = dungeon.entities.filter(e => e.kind === 'enemies' && !e.boss);
+  const groups = dungeon.entities.filter(e => e.kind === 'enemies' && !e.boss && !e.elite);   // bosses and bounty monsters keep to their lairs
   for (const group of groups) {
     const d = dist[cellKey(group)];
     if (d < 0 || d > DUNGEON.wakeDistance || Math.random() < 0.35) continue;
@@ -1108,6 +1112,7 @@ function launchEncounter() {
     label: `Depth ${dungeon.depth} · ${groupName(group)}`,
     enemies: group.enemies,
     boss: group.boss ? { type: group.bossType || 'ogre', cell: BOSS_CELL, hp: bossHp(dungeon.depth, group.bossType || 'ogre') } : null,
+    elite: group.elite ? { type: group.elite.type, name: group.elite.name } : null,
     terrain: 'room',                             // open, even when met in a corridor (corridor fights were too cramped)
     map: null,                                   // battles use the open arena layouts (traced maze maps were too cramped)
     theme: dungeon.theme,
@@ -1224,8 +1229,8 @@ function addBattleHazards(tiles, theme, reserved, start, maxC = Hex.cols - 3, mi
 function battleRewards() {
   const enemies = battle.units.filter(u => u.team === 'enemy');
   return {
-    gold: enemies.reduce((sum, u) => sum + ((ENEMY_REWARDS[u.type] || {}).gold || 0), 0),
-    xp: enemies.reduce((sum, u) => sum + ((ENEMY_REWARDS[u.type] || {}).xp || 0), 0),
+    gold: enemies.reduce((sum, u) => sum + ((ENEMY_REWARDS[u.type] || {}).gold || 0) * (u.elite ? ELITE.rewards : 1), 0),
+    xp: enemies.reduce((sum, u) => sum + ((ENEMY_REWARDS[u.type] || {}).xp || 0) * (u.elite ? ELITE.rewards : 1), 0),
   };
 }
 
@@ -1236,7 +1241,10 @@ function returnFromBattle() {
     if (unit.team === 'hero') { const hero = party.heroes[unit.heroId]; hero.hp = unit.dead ? 0 : unit.hp; fought.push(hero); }
     else party.stats.kills[unit.type] = (party.stats.kills[unit.type] || 0) + 1;
   }
-  if (battle.encounter.group.boss) party.stats.bosses++;
+  const won = battle.encounter.group, depth = battle.encounter.depth || dungeon.depth, s = party.stats;
+  s.depthKills[depth] = (s.depthKills[depth] || 0) + battle.units.filter(u => u.team !== 'hero').length;
+  if (won.boss) { s.bosses++; s.bossesAt[depth] = (s.bossesAt[depth] || 0) + 1; }
+  if (won.elite && !s.hunts.includes(won.elite.quest)) s.hunts.push(won.elite.quest);
   party.stats.battles++;
   const rewards = battleRewards(), xp = rewards.xp;
   const gold = Math.round(rewards.gold * (1 + ((SHRINE_BLESSINGS[party.buffs.shrine] || {}).gold || 0)) * difficulty().gold);
@@ -1252,15 +1260,16 @@ function returnFromBattle() {
   if (group.final) { winGame(); return; }
   screen = 'explore';
   let loot = null;
-  if ((group.boss || Math.random() < 0.15) && party.stash.length < STASH_LIMIT) {
-    loot = rollMagicItem(dungeon.depth, group.boss ? 'rare' : null);
+  if ((group.boss || group.elite || Math.random() < 0.15) && party.stash.length < STASH_LIMIT) {
+    loot = rollMagicItem(dungeon.depth, group.boss || group.elite ? 'rare' : null);
     party.stash.push(loot);
   }
   const lootNote = loot ? ` Found: ${itemTitle(loot)}!` : '';
   const ready = fought.filter(canTrain).map(h => h.name);
   const levelNote = ready.length ? ` ${ready.join(', ')} can train in town!` : '';
   showMessage(group.boss ? `The ${UNIT_TYPES[group.bossType || 'ogre'].name} falls! +${gold} gold, +${xp} XP.${lootNote} The stairs are clear.${levelNote}`
-    : `Victory! +${gold} gold, +${xp} XP.${lootNote}${levelNote}`, loot ? 5200 : 4200);
+    : group.elite ? `${group.elite.name} is slain! +${gold} gold, +${xp} XP.${lootNote} Return to the Guild for the bounty.${levelNote}`
+    : `Victory! +${gold} gold, +${xp} XP.${lootNote}${levelNote}`, loot || group.elite ? 5600 : 4200);
   Save.request();
 }
 

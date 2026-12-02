@@ -2087,7 +2087,7 @@ function drawBramble(b) {
 }
 
 const FIGURE_SCALE = 1.15;   // overall size of characters on the board
-const figureSize = unit => FIGURE_SCALE * (unit.def.size || 1) * unit.scale;
+const figureSize = unit => FIGURE_SCALE * (unit.def.size || 1) * unit.scale * (unit.elite ? 1.2 : 1);
 
 function drawUnit(unit, now) {
   const foot = footOf(unit);
@@ -2100,6 +2100,10 @@ function drawUnit(unit, now) {
   ctx.globalAlpha = Math.max(0, unit.alpha);
   ctx.fillStyle = 'rgba(0,0,0,.45)';                                  // shadow
   ctx.beginPath(); ctx.ellipse(foot.x, foot.y + 1, 12 * size, 4.5 * size, 0, 0, TAU); ctx.fill();
+  if (unit.elite) {                                                   // a bounty's monster: a gold ring at its feet
+    ctx.strokeStyle = `rgba(255,205,80,${0.65 + 0.25 * Math.sin(now / 260)})`; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.ellipse(foot.x, foot.y + 1, Hex.S * 0.66, Hex.S * 0.66 * Hex.K, 0, 0, TAU); ctx.stroke();
+  }
 
   if (isActive) {                                                     // selection ring
     const pulse = 0.6 + 0.4 * Math.sin(now / 180);
