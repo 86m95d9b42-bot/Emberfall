@@ -15,6 +15,21 @@ const DUNGEON = {
   recoverAfterWin: 0.1,      // living heroes regain this share of max HP after a victory
   reviveAfterWin: 0.1,       // fallen heroes get back up with this share of max HP
 };
+/** Floor sizes chosen at New Game. Rooms scale with the floor's area so larger floors are as full as small ones. */
+const MAP_SIZES = {
+  small:  { label: 'Small',  size: 33, minRooms: 6,  maxRooms: 11 },
+  medium: { label: 'Medium', size: 45, minRooms: 10, maxRooms: 20 },
+  large:  { label: 'Large',  size: 57, minRooms: 16, maxRooms: 32 },
+};
+const MAP_SIZE_ORDER = ['small', 'medium', 'large'];
+
+/** Size the dungeon for this game (unknown or missing values mean small, the size older saves were made at). */
+function applyMapSize(key) {
+  const def = MAP_SIZES[key] || MAP_SIZES.small;
+  DUNGEON.size = def.size; DUNGEON.minRooms = def.minRooms; DUNGEON.maxRooms = def.maxRooms;
+  return MAP_SIZES[key] ? key : 'small';
+}
+
 const MAP = Object.freeze({ FLOOR: 0, WALL: 1, MOSSY: 2, DARK: 3, LOCKED: 4, SECRET: 5, DOOR: 6, GATE: 7, PILLAR: 8 });
 const STEP = [[1, 0], [0, 1], [-1, 0], [0, -1]];          // east, south, west, north (y grows downward)
 const MOVE_OFFSET = { forward: 0, strafeRight: 1, back: 2, strafeLeft: 3 };
@@ -161,7 +176,7 @@ function generateFloor(depth) {
 /** Odd-aligned rooms of 3, 5 or 7 cells a side, never touching. */
 function placeRooms(grid) {
   const n = DUNGEON.size, rooms = [];
-  for (let tries = 0; tries < 400 && rooms.length < DUNGEON.maxRooms; tries++) {
+  for (let tries = 0, most = Math.round(400 * (n / 33) ** 2); tries < most && rooms.length < DUNGEON.maxRooms; tries++) {
     const w = pick([3, 3, 5, 5, 7]), h = pick([3, 3, 5, 5, 7]);
     const x = randInt(0, (n - w - 1) >> 1) * 2 + 1, y = randInt(0, (n - h - 1) >> 1) * 2 + 1;
     if (x + w > n - 1 || y + h > n - 1) continue;
@@ -549,21 +564,75 @@ function makeVault(floor, candidates, start) {
 }
 
 /**
- * Turn some doors into locked doors (each with its own coloured key) and iron gates (each with a lever),
- * then place every key and lever in the part of the floor the party can already reach before that
- * lock is opened. Working outward this way means every floor can be solved.
+ * The floor cells cut off from `start` when only the door at (x, y) is shut: everything else, other
+ * locks and secret walls included, counts as open. Empty means the door can be walked around.
+ */
+function cutOffBy(floor, start, door) {
+  const { grid } = floor, n = DUNGEON.size;
+  const dist = distancesFrom(grid, start, (t, x, y) => structural(t) && !(x === door.x && y === door.y));
+  const behind = [];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (grid[y][x] === MAP.FLOOR && dist[y * n + x] < 0) behind.push(y * n + x);
+  return behind;
+}
+
+/**
+ * When no existing door guards the way to the stairs: a new door in a corridor on that way, at a point
+ * the stairs can't be reached around. Returns the new door, or null if there's no such point.
+ */
+function routeDoor(floor, start, stairs, taken) {
+  const { grid } = floor;
+  const dist = distancesFrom(grid, start, structural), path = [];
+  for (let cell = { x: stairs.x, y: stairs.y }; dist[cellKey(cell)] > 0;) {
+    const d = dist[cellKey(cell)];
+    cell = STEP.map(([dx, dy]) => ({ x: cell.x + dx, y: cell.y + dy })).find(c => inMap(c.x, c.y) && dist[cellKey(c)] === d - 1);
+    if (!cell) break;
+    path.push(cell);
+  }
+  const fits = c => grid[c.y][c.x] === MAP.FLOOR && !roomAt(floor, c.x, c.y) && !taken.has(cellKey(c)) && doorAxis(grid, c.x, c.y)
+    && !doorsTouching(floor, c.x, c.y) && Math.abs(c.x - start.x) + Math.abs(c.y - start.y) > 4;
+  for (const c of shuffled(path.filter(fits))) {
+    if (!cutOffBy(floor, start, c).includes(cellKey(stairs))) continue;
+    const door = { x: c.x, y: c.y, kind: 'wood', room: null, axis: doorAxis(grid, c.x, c.y), open: 0 };
+    grid[c.y][c.x] = MAP.DOOR;
+    floor.doors.set(cellKey(c), door);
+    return door;
+  }
+  return null;
+}
+
+/** Smallest area worth putting behind a lock (a lock in front of a short dead end isn't a puzzle). */
+const MIN_LOCKED_AREA = 6;
+
+/**
+ * Turn some doors into locked doors (each with its own coloured key) and iron gates (each with a lever).
+ * Only doors that can't be walked around are used, so every lock really closes off part of the floor,
+ * and from depth 2 the stairs are always behind at least one. Then every key and lever is placed in the
+ * part of the floor the party can already reach before that lock is opened. Working outward this way
+ * means every floor can be solved.
  */
 function assignLocks(floor, start, taken, place, vault) {
   const { grid, depth } = floor;
   const colors = Object.keys(KEY_COLORS).filter(c => c !== 'gold');
   let gateId = 0;
   const startRoom = floor.rooms[0];
+  const stairs = floor.entities.find(e => e.kind === 'enemies' && e.boss);
+  const stairsKey = stairs ? cellKey(stairs) : -1;
+  const choke = [];
   for (const door of floor.doors.values()) {
     if (door.vault || door.room === startRoom) continue;
-    const r = Math.random(), keyShare = depth === 1 ? 0.18 : 0.28, gateShare = depth === 1 ? 0.14 : 0.24;
-    if (r < keyShare && colors.length) { door.kind = 'key'; door.color = colors.splice(randInt(0, colors.length - 1), 1)[0]; grid[door.y][door.x] = MAP.LOCKED; }
-    else if (r < keyShare + gateShare && gateId < 4) { door.kind = 'gate'; door.gate = ++gateId; grid[door.y][door.x] = MAP.GATE; }
+    const behind = cutOffBy(floor, start, door);
+    if (behind.length >= MIN_LOCKED_AREA) choke.push({ door, guardsStairs: behind.includes(stairsKey) });
   }
+  const lock = door => {
+    if (colors.length && (gateId >= 4 || Math.random() < 0.55)) { door.kind = 'key'; door.color = colors.splice(randInt(0, colors.length - 1), 1)[0]; grid[door.y][door.x] = MAP.LOCKED; }
+    else if (gateId < 4) { door.kind = 'gate'; door.gate = ++gateId; grid[door.y][door.x] = MAP.GATE; }
+  };
+  // one lock on the way to the stairs, so the floor has to be solved to go deeper
+  const onRoute = choke.filter(c => c.guardsStairs);
+  if (depth >= 2 && onRoute.length) lock(takeRandom(onRoute).door);
+  else if (depth >= 2 && stairs) { const door = routeDoor(floor, start, stairs, taken); if (door) lock(door); }
+  const share = depth === 1 ? 0.35 : 0.55;
+  for (const c of choke) if (c.door.kind === 'wood' && Math.random() < share) lock(c.door);
 
   const opened = new Set();
   const passable = (t, x, y) => {
@@ -642,6 +711,9 @@ function verifyFloor(floor) {
   for (const d of floor.doors.values()) {
     const sides = d.axis === 'x' ? [[0, -1], [0, 1]] : d.axis === 'y' ? [[-1, 0], [1, 0]] : null;
     if (!sides || !sides.every(([dx, dy]) => inMap(d.x + dx, d.y + dy) && isWallTile(grid[d.y + dy][d.x + dx]))) problems.push(`door at ${d.x},${d.y} doesn't have a wall on each side`);
+  }
+  for (const d of floor.doors.values()) {
+    if (d.kind !== 'wood' && cutOffBy(floor, floor.start, d).length === 0) problems.push(`${d.kind} door at ${d.x},${d.y} can be walked around`);
   }
   let floorCells = 0, reached = 0;
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (grid[y][x] === MAP.FLOOR) { floorCells++; if (dist[y * n + x] >= 0 || fixtures.has(y * n + x)) reached++; }

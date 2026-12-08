@@ -8,7 +8,7 @@ const EXPLORE_PAD = [
   ['strafeLeft', '←', 'Q'], ['back', '↓', 'S'], ['strafeRight', '→', 'E'],
 ];
 const EXPLORE_HINT = 'W/S or ↑/↓ move · A/D or ←/→ turn · Q/E strafe · M map · C heroes & inventory · T town';
-const MINIMAP = { cell: 5, y: 334 };
+const MINIMAP = { size: 165, y: 334 };        // the close-up is the same size whatever the floor's size
 
 const townButton = () => ({ x: PANEL.x + 116, y: 310, w: 140, h: 22 });
 const heroesButton = () => ({ x: PANEL.x + 12, y: 310, w: 98, h: 22 });
@@ -168,7 +168,7 @@ function drawExplorePanel(now) {
   roundRectPath(ctx, heroesBtn.x, heroesBtn.y, heroesBtn.w, heroesBtn.h, 6);
   ctx.fillStyle = hoverHeroes ? '#3a2f52' : '#1f1a2e'; ctx.fill(); ctx.strokeStyle = '#5b4f7c'; ctx.lineWidth = 1.5; ctx.stroke();
   drawText(`Heroes (C)${party.stash.length ? ` · ${party.stash.length}` : ''}`, heroesBtn.x + heroesBtn.w / 2, heroesBtn.y + 15, { size: 11, color: '#fff', align: 'center', weight: 700 });
-  drawMinimap(x + (w - DUNGEON.size * MINIMAP.cell) / 2, MINIMAP.y, now);
+  drawMinimap(x + (w - MINIMAP.size) / 2, MINIMAP.y, now);
   const home = townButton(), canLeave = onLadder() || party.items.recall > 0, hover = canLeave && pointInRect(pointer, home);
   roundRectPath(ctx, home.x, home.y, home.w, home.h, 6);
   ctx.fillStyle = hover ? '#3a2f52' : '#1f1a2e'; ctx.fill();
@@ -406,7 +406,7 @@ function drawPartyMap(ox, oy, s, x0, y0, x1, y1, now, bg) {
 }
 
 const MINIMAP_RADIUS = 5;                    // cells shown on each side of the party
-const minimapRect = () => { const size = DUNGEON.size * MINIMAP.cell; return { x: PANEL.x + (PANEL.w - size) / 2, y: MINIMAP.y, w: size, h: size }; };
+const minimapRect = () => { const size = MINIMAP.size; return { x: PANEL.x + (PANEL.w - size) / 2, y: MINIMAP.y, w: size, h: size }; };
 
 /** A parchment sheet in a dark wooden frame. */
 function drawParchmentFrame(r, pad = 4) {
@@ -417,7 +417,7 @@ function drawParchmentFrame(r, pad = 4) {
 
 /** The close-up: the party in the middle, five squares each way, following as you walk. Click to open the full map. */
 function drawMinimap(mx, my, now) {
-  const r = { x: mx, y: my, w: DUNGEON.size * MINIMAP.cell, h: DUNGEON.size * MINIMAP.cell };
+  const r = { x: mx, y: my, w: MINIMAP.size, h: MINIMAP.size };
   const s = r.w / (MINIMAP_RADIUS * 2 + 1), pose = viewPose(now);
   const hover = pointInRect(pointer, r);
   drawParchmentFrame(r, 4);

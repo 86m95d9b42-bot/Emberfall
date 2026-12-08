@@ -172,9 +172,9 @@ function makeHero(p, cls, level = 1, name = null) {
 }
 
 /** A new party from a list of classes (and optional names), in formation order. */
-function createParty(lineup = CLASSIC_LINEUP, names = []) {
+function createParty(lineup = CLASSIC_LINEUP, names = [], mapSize = 'small') {
   const fresh = {
-    version: 2, heroes: {}, active: [], recruits: [], nextId: 1, gold: 60, stash: [],
+    version: 2, mapSize: applyMapSize(mapSize), heroes: {}, active: [], recruits: [], nextId: 1, gold: 60, stash: [],
     items: { potion: 2, greater: 0, recall: 1 },
     deepest: 0, buffs: {}, quests: [], offers: [], floors: {},
     ascension: 0, victories: 0, lastVictory: null,
@@ -202,7 +202,8 @@ function restoreParty(saved) {
   const fresh = createParty([]);
   const merged = { ...fresh, ...saved, items: { ...fresh.items, ...saved.items }, stats: { ...fresh.stats, ...saved.stats }, buffs: { ...saved.buffs } };
   merged.stash = (saved.stash || []).filter(e => validEntry(e) && itemOf(e).price > 0).slice(0, STASH_LIMIT);
-  merged.floors = unpackFloors(saved.floors);                                   // kept floors, as the party left them
+  merged.mapSize = applyMapSize(saved.mapSize);                                // before the floors, which must fit it
+  merged.floors = unpackFloors(saved.floors);                                  // kept floors, as the party left them
   merged.deepest = clamp(Number(saved.deepest) || 0, 0, FINAL_DEPTH);           // older saves could go deeper than the bottom
   merged.ascension = Math.max(0, Math.floor(Number(saved.ascension) || 0));
   merged.victories = Math.max(0, Math.floor(Number(saved.victories) || 0));

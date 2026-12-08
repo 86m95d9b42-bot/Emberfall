@@ -576,6 +576,7 @@ const Auto = {
     explorer = null;
     town.open = null;
     party = this.saved ? this.saved.party : null;
+    if (party) applyMapSize(party.mapSize);
     this.saved = null;
     screen = 'menu';
     const found = SIM.problems.length - this.stats.problemsAtStart;

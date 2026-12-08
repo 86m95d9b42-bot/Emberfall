@@ -724,7 +724,7 @@ function drawVictory(now) {
 
 /* ---- party creation (New Game) ---- */
 
-const creation = { picks: [], names: [] };
+const creation = { picks: [], names: [], mapSize: 'small' };
 
 function startPartyCreation() {
   creation.picks = [];
@@ -745,7 +745,7 @@ function pickClass(cls) {
 }
 
 function beginAdventure() {
-  party = createParty(creation.picks, creation.names);
+  party = createParty(creation.picks, creation.names, creation.mapSize);
   generateAllFloors();
   refillOffers();
   refreshRecruits();
@@ -812,6 +812,14 @@ function drawCreate(now) {
     for (const cls of [...CLASS_ORDER].sort(() => Math.random() - 0.5).slice(0, PARTY_SIZE)) pickClass(cls);
   } });
   UI.button({ x: 790, y: 544, w: 186, h: 28 }, 'Back', { size: 12, onClick: () => { screen = 'menu'; } });
+
+  drawText('MAP SIZE', 780, 607, { size: 11, color: COLOR.faint, align: 'right', weight: 800 });
+  MAP_SIZE_ORDER.forEach((key, i) => {
+    const def = MAP_SIZES[key];
+    UI.button({ x: 790 + i * 63, y: 588, w: 60, h: 28 }, def.label, { size: 12, kind: creation.mapSize === key ? 'active' : 'normal',
+      onClick: () => { creation.mapSize = key; },
+      tip: { title: `${def.label} map`, body: `Each dungeon floor is ${def.size} × ${def.size} squares with ${def.minRooms}–${def.maxRooms} rooms.${key === 'small' ? ' The classic size.' : ' More to explore, more monsters and more treasure on every floor.'}` } });
+  });
 
   const roles = creation.picks.map(c => UNIT_TYPES[c].role);
   const tips = [];
