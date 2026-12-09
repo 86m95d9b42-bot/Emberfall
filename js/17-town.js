@@ -47,7 +47,7 @@ const RUMOURS = [
   'Kord\'s training isn\'t cheap, but a level is worth every coin.',
 ];
 
-const town = { open: null, tab: 0, toast: null, line: '', folk: [], layers: null, menuConfirm: 0, heroSel: null, confirmDismiss: null, perkFor: null, gateDepth: null };
+const town = { open: null, tab: 0, toast: null, line: '', folk: [], layers: null, menuConfirm: 0, heroSel: null, confirmDismiss: null, perkFor: null };
 
 function goToTown(message) {
   screen = 'town';
@@ -78,10 +78,16 @@ function continueGame() {
   if (party) goToTown('Welcome back to Emberfall.');
 }
 
-function enterDungeon(depth) {
+/**
+ * Down the dungeon: 'recall' goes back to where the last Scroll of Recall was read (the point is used up).
+ * A number enters that floor's start; the gate only offers depth 1, the balance sims use others.
+ */
+function enterDungeon(where = 1) {
   if (!activeHeroes().some(h => h.hp > 0)) return;
   town.open = null;
-  enterFloor(depth);
+  const point = where === 'recall' ? party.recallPoint : null;
+  if (point) { party.recallPoint = null; enterFloor(point.depth, point); }
+  else enterFloor(where === 'recall' ? 1 : where);
 }
 
 function openFacility(id) {

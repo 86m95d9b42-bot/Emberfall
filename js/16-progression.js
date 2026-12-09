@@ -176,7 +176,7 @@ function createParty(lineup = CLASSIC_LINEUP, names = [], mapSize = 'small') {
   const fresh = {
     version: 2, mapSize: applyMapSize(mapSize), heroes: {}, active: [], recruits: [], nextId: 1, gold: 60, stash: [],
     items: { potion: 2, greater: 0, recall: 1 },
-    deepest: 0, buffs: {}, quests: [], offers: [], floors: {},
+    deepest: 0, buffs: {}, quests: [], offers: [], floors: {}, recallPoint: null,
     ascension: 0, victories: 0, lastVictory: null,
     stats: { kills: {}, bosses: 0, chests: 0, battles: 0, wipes: 0, depthKills: {}, bossesAt: {}, hunts: [] }, nextQuestId: 1,
   };
@@ -205,6 +205,9 @@ function restoreParty(saved) {
   merged.mapSize = applyMapSize(saved.mapSize);                                // before the floors, which must fit it
   merged.floors = unpackFloors(saved.floors);                                  // kept floors, as the party left them
   merged.deepest = clamp(Number(saved.deepest) || 0, 0, FINAL_DEPTH);           // older saves could go deeper than the bottom
+  const rp = saved.recallPoint;                                                // where the last Scroll of Recall was read
+  merged.recallPoint = rp && typeof rp === 'object' && Number.isInteger(rp.depth) && rp.depth >= 1 && rp.depth <= FINAL_DEPTH
+    && Number.isInteger(rp.x) && Number.isInteger(rp.y) ? { depth: rp.depth, x: rp.x, y: rp.y, dir: Number.isInteger(rp.dir) ? rp.dir : 0 } : null;
   merged.ascension = Math.max(0, Math.floor(Number(saved.ascension) || 0));
   merged.victories = Math.max(0, Math.floor(Number(saved.victories) || 0));
   // bounties: keep only well-formed ones, at most three taken and three posted
@@ -819,7 +822,7 @@ function ascend() {
   party.offers = [];
   generateAllFloors();                                     // a fresh dungeon for the new climb
   for (const hero of rosterHeroes()) if (hero.hp > 0) hero.hp = hero.maxHp;
-  town.gateDepth = null;
+  party.recallPoint = null;                                // its floor is gone
   goToTown(`Ascension ${party.ascension}. The embers stir again, and every monster below is stronger.`);
 }
 

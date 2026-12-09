@@ -562,23 +562,17 @@ const FACILITY_VIEWS = {
       tip: blocked ? { title: 'Nobody can go', body: 'Every hero in the party is fallen. Visit the Temple, or swap in reserves at the Guild.' } : null,
       onClick: () => enterDungeon(1),
     });
-    if (party.deepest > 1) {
-      // Shortcut to any floor from 2 to the deepest reached; ◀ ▶ pick the floor, defaulting to the deepest.
-      const depth = Math.min(party.deepest, Math.max(2, town.gateDepth || party.deepest));
-      const x = SHOP.contentX + 316;
-      UI.button({ x, y, w: 44, h: 52 }, '◀', {
-        enabled: depth > 2, size: 16, onClick: () => { town.gateDepth = depth - 1; },
-      });
-      UI.button({ x: x + 50, y, w: 200, h: 52 }, `Descend to depth ${depth}`, {
+    const point = party.recallPoint;
+    if (point) {
+      // Back to the spot where the last Scroll of Recall was read; used up on the way down.
+      UI.button({ x: SHOP.contentX + 316, y, w: 300, h: 52 }, `Return to depth ${point.depth}`, {
         enabled: !blocked, kind: 'primary', size: 16,
-        tip: { title: 'The deep path', body: `The warden knows shortcuts to any floor you've reached, down to depth ${party.deepest}. Use the arrows to pick one.` },
-        onClick: () => enterDungeon(depth),
-      });
-      UI.button({ x: x + 256, y, w: 44, h: 52 }, '▶', {
-        enabled: depth < party.deepest, size: 16, onClick: () => { town.gateDepth = depth + 1; },
+        tip: { title: 'Back where you left off', body: `The scroll's mark still glows. Step out exactly where you read the Scroll of Recall on depth ${point.depth}. The mark fades once used.` },
+        onClick: () => enterDungeon('recall'),
       });
     }
-    drawText('Every floor has a ladder home where you arrive. Return with T or the panel button.', SHOP.contentX, 492, { size: 12, color: COLOR.faint, weight: 500 });
+    drawText('Depth 1 has a ladder home. Deeper down, only a Scroll of Recall brings you back,', SHOP.contentX, 486, { size: 12, color: COLOR.faint, weight: 500 });
+    drawText('and the gate can then return you to the spot where you read it.', SHOP.contentX, 503, { size: 12, color: COLOR.faint, weight: 500 });
   },
 };
 

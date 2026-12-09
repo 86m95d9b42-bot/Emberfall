@@ -79,7 +79,9 @@ dialog shows it. A copy older than the published version shows *Update available
 - Each floor stays as the party left it: beaten monsters stay beaten, opened chests, doors and secret
   walls stay open, and the map stays drawn.
 - This holds after climbing the ladder, reading a Scroll of Recall, or being carried home after a wipe.
-  Going back down, the party arrives at that floor's ladder.
+- Only depth 1 has a ladder home. Deeper floors are left with a Scroll of Recall, which marks the spot
+  where it was read: the gate then offers **Descend to depth 1** or **Return to depth N**, which puts the
+  party back on that spot (the mark is used up).
 - The floors are saved with the party, so a save grows from about 1 KB to about 80 KB.
 - **New each visit** makes a fresh floor on every trip down, as before. Switching to it discards the
   kept floors.

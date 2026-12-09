@@ -805,7 +805,7 @@ function packFloor(f) {
     depth: f.depth, theme: f.theme, grid: f.grid.map(row => row.join('')), rooms: f.rooms, start: f.start,
     entities: f.entities.map(withoutSprite), explored: Array.from(f.explored).join(''), keys: [...f.keys], spotted: [...f.spotted],
     doors: [...f.doors.values()].map(({ x, y, kind, color, gate, vault, axis, open }) => ({ x, y, kind, color, gate, vault, axis, open })),
-    pillars: f.pillars.map(withoutSprite), lockOrder: f.lockOrder, blocked: [...(f.blocked || [])],
+    pillars: f.pillars.map(withoutSprite), lockOrder: f.lockOrder, blocked: [...(f.blocked || [])], visited: !!f.visited,
   };
 }
 
@@ -823,7 +823,7 @@ function unpackFloor(depth, s) {
     explored: Uint8Array.from(s.explored, c => (c === '1' ? 1 : 0)), keys: new Set(s.keys || []), spotted: new Set(s.spotted || []),
     overlay: null, doors: new Map(s.doors.filter(d => d && inMap(d.x, d.y)).map(d => [cellKey(d), { ...d, opening: null }])),
     pillars: Array.isArray(s.pillars) ? s.pillars.filter(p => p && typeof p === 'object').map(withoutSprite) : [], lockOrder: Array.isArray(s.lockOrder) ? s.lockOrder : [],
-    blocked: new Set(s.blocked || []), attempts: 0,
+    blocked: new Set(s.blocked || []), attempts: 0, visited: !!s.visited,
   };
 }
 
@@ -838,16 +838,32 @@ function unpackFloors(saved) {
   return floors;
 }
 
-function enterFloor(depth) {
+/** Can the party stand on (x, y) when arriving? Open floor with nothing in the way. */
+const freeCell = (x, y) => inMap(x, y) && !isSolid(x, y)
+  && !dungeon.entities.some(e => e.x === x && e.y === y && (e.kind === 'enemies' || BLOCKING.includes(e.kind)));
+
+/**
+ * Arrive on a floor: at its start, or at `at` ({ x, y, dir }), the spot where a Scroll of Recall was read.
+ * Only depth 1 has a ladder home; deeper floors are left with a Scroll of Recall.
+ */
+function enterFloor(depth, at = null) {
   dungeon = floorFor(depth);
   dungeon.overlay = null;
   for (const e of dungeon.entities) { e.rx = e.x; e.ry = e.y; }
-  const { x, y } = dungeon.start;
-  const dir = Math.max(0, STEP.findIndex(([dx, dy]) => !isSolid(x + dx, y + dy)));   // face an open side
+  const back = !!dungeon.visited || dungeon.entities.some(e => e.kind === 'exit');   // a kept floor the party has been on before
+  dungeon.visited = true;
+  if (depth === 1) {
+    const { x, y } = dungeon.start;
+    if (!dungeon.entities.some(e => e.kind === 'exit')) dungeon.entities.unshift({ kind: 'exit', x, y, rx: x, ry: y });   // the ladder home
+  } else {
+    dungeon.entities = dungeon.entities.filter(e => e.kind !== 'exit');      // older saves put a ladder on every floor
+  }
+  const recalled = !!at && freeCell(at.x, at.y);
+  const { x, y } = recalled ? at : dungeon.start;
+  const open = Math.max(0, STEP.findIndex(([dx, dy]) => !isSolid(x + dx, y + dy)));   // face an open side
+  const dir = recalled && Number.isInteger(at.dir) && at.dir >= 0 && at.dir < 4 ? at.dir : open;
   explorer = { x, y, dir, angle: dir * Math.PI / 2, anim: null, queued: null, transition: null, message: null, bump: 0 };
-  const back = dungeon.entities.some(e => e.kind === 'exit');                 // a kept floor the party has been on before
   syncHuntsOn(dungeon);                                                       // a bounty's special monster waits here
-  if (!back) dungeon.entities.unshift({ kind: 'exit', x, y, rx: x, ry: y });  // the ladder home
   party.deepest = Math.max(party.deepest, depth);
   revealAround();
   screen = 'explore';
@@ -855,10 +871,11 @@ function enterFloor(depth) {
   const theme = themeById(dungeon.theme);
   const first = depth === 1 || themeFor(depth - 1).id !== theme.id;
   const hunt = huntHere(depth), huntNote = hunt ? ` ${hunt.name} lurks somewhere on this floor.` : '';
-  if (back) showMessage(`Depth ${depth}, just as the party left it. The ladder home is here.${huntNote}`, hunt ? 5200 : 3800);
+  if (recalled) showMessage(`Depth ${depth}. The party steps out where the scroll was read.${huntNote}`, hunt ? 5200 : 3800);
+  else if (back) showMessage(`Depth ${depth}, just as the party left it.${depth === 1 ? ' The ladder home is here.' : ''}${huntNote}`, hunt ? 5200 : 3800);
   else showMessage((depth === 1 ? 'The party enters the dungeon. Find the stairs down.'
-    : isFinalDepth(depth) ? `Depth ${depth}, the bottom of the dungeon. The Ember King waits in his throne room. A ladder behind you leads home.`
-    : first ? `Depth ${depth}: ${theme.name}. A ladder behind you leads home.` : `Depth ${depth}. A ladder behind you leads home.`) + huntNote,
+    : isFinalDepth(depth) ? `Depth ${depth}, the bottom of the dungeon. The Ember King waits in his throne room.`
+    : first ? `Depth ${depth}: ${theme.name}.` : `Depth ${depth}.`) + huntNote,
     isFinalDepth(depth) || hunt ? 5200 : 3800);
   Save.request();
 }
@@ -1361,8 +1378,12 @@ const onLadder = () => dungeon.entities.some(e => e.kind === 'exit' && e.x === e
 function leaveDungeon() {
   if (screen !== 'explore' || explorer.transition) return;
   if (onLadder()) returnToTown('The party climbs back into the evening air of Emberfall.');
-  else if (party.items.recall > 0) { party.items.recall--; returnToTown('The scroll flares, and the party stands in the town square.'); }
-  else showMessage('No Scroll of Recall. Walk back to the ladder where you arrived.');
+  else if (party.items.recall > 0) {
+    party.items.recall--;
+    party.recallPoint = { depth: dungeon.depth, x: explorer.x, y: explorer.y, dir: explorer.dir };   // the gate can send the party back here
+    returnToTown('The scroll flares, and the party stands in the town square. The gate can return you to where you read it.');
+  } else showMessage(dungeon.depth === 1 ? 'No Scroll of Recall. Walk back to the ladder where you arrived.'
+    : 'No Scroll of Recall, and no ladder this deep. Press on, or find a merchant who sells scrolls.');
 }
 
 /** Mark cells within a few steps that are in line of sight. */
