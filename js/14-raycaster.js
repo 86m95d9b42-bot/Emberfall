@@ -682,6 +682,50 @@ function archDepth(x, y, cx, half, top, bottom) {
   return Math.min(side, base, round);
 }
 
+/** The burning part of a wall torch (flame, iron cup, wooden handle) at one pixel of the wall, or null. */
+function torchSconce(x, y, f) {
+  const sway = [0, 1, -1][f], tall = [0, 2, 1][f], top = 5 - tall, base = 27;
+  if (y >= top && y < base) {
+    const t = (y - top) / (base - top), cx = 32 + sway * (1 - t) * 1.6;
+    const half = Math.sin(Math.min(1, t * 1.2) * Math.PI / 2) * 5.6 * (t > 0.85 ? 1 - (t - 0.85) * 3 : 1);
+    const d = Math.abs(x - cx) / Math.max(0.01, half);
+    if (d < 1) return [...(d < 0.4 && t > 0.35 ? [255, 246, 205] : d < 0.75 ? [255, 186, 66] : [228, 96, 28]), 1];
+  }
+  if (y >= 27 && y <= 31 && Math.abs(x - 32) <= 6 - (y - 27) * 0.7) return y === 27 ? [140, 130, 120] : scaleRgb(IRON, 1.1 - Math.abs(x - 32) * 0.08);
+  if (y > 31 && y <= 44 && Math.abs(x - 32) <= 1.2) return x < 32 ? [104, 70, 40] : [76, 50, 28];          // the handle
+  return null;
+}
+
+/** Where a torch sprite is cut from the 64 × 64 wall painting, and how far it stands out from the wall. */
+const TORCH_BOX = { x: 24, y: 2, w: 17, h: 43 }, TORCH_STANDOFF = 0.1;
+
+/**
+ * The torch sprite, one per flame frame. The flame always shows at full strength; the cup and handle
+ * dim with distance, but never below what the flame's own light gives them.
+ */
+function torchSprites() {
+  if (Ray.torchSprites) return Ray.torchSprites;
+  const { x: bx, y: by, w, h } = TORCH_BOX;
+  Ray.torchSprites = [0, 1, 2].map(f => {
+    const levels = [];
+    for (let k = 0; k <= 8; k++) {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const g = c.getContext('2d'), img = g.createImageData(w, h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const px = torchSconce(bx + x, by + y, f);
+        if (!px) continue;
+        const b = px[3] ? 1 : Math.max(k / 8, 0.55), i = (y * w + x) * 4;
+        img.data[i] = px[0] * b; img.data[i + 1] = px[1] * b; img.data[i + 2] = px[2] * b; img.data[i + 3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      levels.push(c);
+    }
+    return { levels, aspect: w / h, height: h / 64, mount: by / 64 };
+  });
+  return Ray.torchSprites;
+}
+
 /**
  * Each painter gets a pixel (x, y, with y = 0 at the top of the wall), the wall's own colour there,
  * a variant, an animation frame and the wall's average colour. It returns the colour to show, and
@@ -689,16 +733,11 @@ function archDepth(x, y, cx, half, top, bottom) {
  */
 const WALL_DECOR = {
   /** A burning torch in an iron sconce, with soot above it and its glow on the stone around. */
-  torch: { room: 4, hall: 2, frames: 3, paint(x, y, w, v, f) {
-    const sway = [0, 1, -1][f], tall = [0, 2, 1][f], top = 5 - tall, base = 27;
-    if (y >= top && y < base) {
-      const t = (y - top) / (base - top), cx = 32 + sway * (1 - t) * 1.6;
-      const half = Math.sin(Math.min(1, t * 1.2) * Math.PI / 2) * 5.6 * (t > 0.85 ? 1 - (t - 0.85) * 3 : 1);
-      const d = Math.abs(x - cx) / Math.max(0.01, half);
-      if (d < 1) return [...(d < 0.4 && t > 0.35 ? [255, 246, 205] : d < 0.75 ? [255, 186, 66] : [228, 96, 28]), 1];
-    }
-    if (y >= 27 && y <= 31 && Math.abs(x - 32) <= 6 - (y - 27) * 0.7) return y === 27 ? [140, 130, 120] : scaleRgb(IRON, 1.1 - Math.abs(x - 32) * 0.08);
-    if (y > 31 && y <= 44 && Math.abs(x - 32) <= 1.2) return x < 32 ? [104, 70, 40] : [76, 50, 28];          // the handle
+  // In the explore view the flame, cup and handle stand out from the wall as a sprite (see torchSprites),
+  // so the wall is painted bare there; the battle walls paint the whole torch flat.
+  torch: { room: 4, hall: 2, frames: 3, paint(x, y, w, v, f, avg, bare) {
+    const s = !bare && torchSconce(x, y, f);
+    if (s) return s;
     if (y >= 39 && y <= 47 && Math.abs(x - 32) <= 4) return scaleRgb(IRON, y === 39 || Math.abs(x - 32) === 4 ? 0.7 : 0.95);   // wall plate
     if ((y === 43) && Math.abs(x - 32) <= 4) return [150, 150, 160];
     let c = w;
@@ -906,17 +945,18 @@ function wallDecorMap(floor, styleId) {
       while (pick < ids.length - 1 && roll >= weights[pick]) roll -= weights[pick++];
       if (!weights[pick]) continue;
       const id = ids[pick];
-      if (id === 'torch') torches.push({ x: fx, y: fy });
+      if (id === 'torch') torches.push({ x: fx, y: fy, wx: x + 0.5 + dx * (0.5 + TORCH_STANDOFF), wy: y + 0.5 + dy * (0.5 + TORCH_STANDOFF), phase: Math.floor(h(3) * 3) });
       map.set((y * n + x) * 4 + face, { id, v: Math.floor(h(2) * 6), phase: Math.floor(h(3) * 3) });
     }
   }
+  map.torches = torches;
   Ray.decorMaps.set(floor.grid, map);
   return map;
 }
 
 /** A wall texture with a decoration painted on it (and what of it shines), built the first time it is seen. */
-function decoratedTexture(textures, cell, decor, frame) {
-  const cache = textures.decor || (textures.decor = {}), key = `${cell}:${decor.id}:${decor.v}:${frame}`;
+function decoratedTexture(textures, cell, decor, frame, bare = false) {
+  const cache = textures.decor || (textures.decor = {}), key = `${cell}:${decor.id}:${decor.v}:${frame}${bare ? ':bare' : ''}`;
   if (cache[key]) return cache[key];
   const base = textures[cell] || textures[MAP.WALL], avg = [0, 0, 0];
   for (let i = 0; i < base.length; i += 3) { avg[0] += base[i]; avg[1] += base[i + 1]; avg[2] += base[i + 2]; }
@@ -924,7 +964,7 @@ function decoratedTexture(textures, cell, decor, frame) {
   const glow = new Uint8Array(64 * 64), paint = WALL_DECOR[decor.id].paint;
   let shines = false;
   const tex = makeTexture((x, y) => {
-    const i = (y * 64 + x) * 3, out = paint(x, y, [base[i], base[i + 1], base[i + 2]], decor.v, frame, avg);
+    const i = (y * 64 + x) * 3, out = paint(x, y, [base[i], base[i + 1], base[i + 2]], decor.v, frame, avg, bare);
     if (out.length > 3 && out[3] > 0) { glow[y * 64 + x] = clamp(Math.round(out[3] * 255), 0, 255); shines = true; }
     return out;
   });
@@ -1399,7 +1439,7 @@ function renderRaycast(now) {
       const decor = !jamb && mx >= 0 && my >= 0 && mx < n && my < n && decorMap.get((my * n + mx) * 4 + (side === 0 ? (stepX > 0 ? 3 : 1) : (stepY > 0 ? 0 : 2)));
       if (decor) {
         const frames = WALL_DECOR[decor.id].frames || 1;
-        const d = decoratedTexture(textures, cell, decor, (torchTick + decor.phase) % frames);
+        const d = decoratedTexture(textures, cell, decor, (torchTick + decor.phase) % frames, true);
         tex = d.tex; glow = d.glow;
       }
     }
@@ -1445,10 +1485,10 @@ function renderRaycast(now) {
   }
   Ray.ctx.putImageData(Ray.image, 0, 0);
 
-  drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now, anyOverlay);
+  drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now, anyOverlay, decorMap.torches, torchTick);
 }
 
-function drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now, anyOverlay = false) {
+function drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now, anyOverlay = false, torches = [], torchTick = 0) {
   const { w, h, zbuf, ovz } = Ray, g = Ray.ctx;
   const invDet = 1 / (planeX * dirY - dirX * planeY);
   const visible = [];
@@ -1466,6 +1506,15 @@ function drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now, anyOverl
       visible.push({ entity, sprite: part, depth, across: invDet * (dirY * sx - dirX * sy) });
     }
   }
+  // Wall torches stand a little out from their walls, so they keep their shape seen from the side.
+  const torchArt = torches.length ? torchSprites() : null;
+  for (const t of torches) {
+    const sx = t.wx - pose.x, sy = t.wy - pose.y;
+    if (sx * sx + sy * sy > 200) continue;
+    const depth = invDet * (-planeY * sx + planeX * sy);
+    if (depth < 0.2) continue;
+    visible.push({ entity: t, sprite: torchArt[(torchTick + t.phase) % 3], depth, across: invDet * (dirY * sx - dirX * sy) });
+  }
   visible.sort((a, b) => b.depth - a.depth);                        // far to near (stable: stairs before boss)
 
   // Sprites behind a see-through panel first, then the panels, then the sprites in front of them.
@@ -1474,7 +1523,7 @@ function drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now, anyOverl
       const screenX = (w / 2) * (1 + across / depth), cellH = h / depth;
       const sh = cellH * sprite.height, sw = sh * sprite.aspect;
       const bob = entity.kind === 'enemies' ? Math.sin(now / 300 + entity.x * 2) * cellH * 0.012 : 0;
-      const top = h / 2 + cellH / 2 - sh + bob, left = screenX - sw / 2;
+      const top = sprite.mount != null ? h / 2 - cellH / 2 + cellH * sprite.mount : h / 2 + cellH / 2 - sh + bob, left = screenX - sw / 2;
       const img = sprite.levels[clamp(Math.round(torchLight(depth) * flicker * 8), 0, 8)];
       const x0 = Math.max(0, Math.floor(left)), x1 = Math.min(w, Math.ceil(left + sw));
       const srcW = Math.max(1, img.width / sw);
