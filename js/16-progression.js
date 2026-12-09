@@ -685,7 +685,23 @@ const questProgress = q => Math.min(q.count, questStat(q) - (q.kind === 'depth' 
 const questDone = q => questProgress(q) >= q.count;
 const questKey = q => `${q.kind}:${q.target || ''}:${q.depth || ''}`;
 
+/**
+ * Whether a bounty on the board could still be finished, given what's alive on the kept floors.
+ * Asks for no spare monsters (posting asks for one or two), so a bounty doesn't come and go between visits.
+ */
+function questPossible(q, p = party) {
+  if (q.kind === 'kill') {
+    const reach = Math.min(FINAL_DEPTH, Math.max(1, p.deepest) + 1);
+    return monstersLeft(depthsWith(q.target, reach), t => t === q.target, p) >= q.count;
+  }
+  if (q.kind === 'clear') return monstersLeft([q.depth], undefined, p) >= q.count;
+  if (q.kind === 'boss') return !q.depth || bossAlive(q.depth, p);
+  if (q.kind === 'depth') return q.count > p.deepest && q.count <= FINAL_DEPTH;
+  return true;                                                                    // hunts bring their own monster; chests are always possible
+}
+
 function refillOffers() {
+  party.offers = party.offers.filter(q => questPossible(q));                     // take down bounties that can no longer be done
   let guard = 0;
   const total = QUEST_TEMPLATES.reduce((s, t) => s + t.weight, 0);
   while (party.offers.length < 3 && guard++ < 80) {

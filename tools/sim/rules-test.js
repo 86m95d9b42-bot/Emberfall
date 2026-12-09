@@ -448,6 +448,32 @@ test('Kill bounties are only posted while enough of that monster is left alive',
   }
 `);
 
+test('Bounties already on the board come down once the floor is cleared, but taken ones stay', `
+  ${BOUNTY_SETUP}
+  party.deepest = 2;
+  const clear = { kind: 'clear', depth: 1, count: 6, reward: 80, xp: 64 };
+  const boss = { kind: 'boss', depth: 1, target: bossTypeFor(1), count: 1, reward: 150, xp: 120 };
+  const reach = { kind: 'depth', count: 2, reward: 120, xp: 96 };
+  const hunt = { kind: 'hunt', id: 50, target: 'goblin', depth: 1, name: 'Skarr the Goblin Warchief', escort: [], count: 1, reward: 120, xp: 96 };
+  const taken = { kind: 'clear', depth: 1, count: 6, reward: 80, xp: 64, base: 0 };
+  party.offers = [clear, boss, hunt]; party.quests = [taken];
+  refillOffers();
+  assert(party.offers.includes(clear) && party.offers.includes(boss), 'still doable, still posted');
+  party.floors[1].entities = party.floors[1].entities.filter(e => e.kind !== 'enemies');
+  party.offers = [clear, boss, hunt, reach];
+  refillOffers();
+  assert(!party.offers.includes(clear), 'nothing left to thin on depth 1');
+  assert(!party.offers.includes(boss), 'the boss of depth 1 is dead');
+  assert(!party.offers.includes(reach), 'depth 2 already reached');
+  assert(party.offers.includes(hunt), 'a hunt brings its own monster');
+  assert(party.offers.length === 3, 'the board is filled back up');
+  assert(party.quests.includes(taken), 'a taken bounty is left alone');
+  Settings.data.keepFloors = false;
+  party.offers = [clear, boss];
+  refillOffers();
+  assert(party.offers.includes(clear) && party.offers.includes(boss), 'floors that are made fresh always have monsters');
+`);
+
 test('A hunt puts its named monster on its floor, and dropping it takes it away', `
   ${BOUNTY_SETUP}
   party.deepest = 2;
