@@ -1079,7 +1079,7 @@ const CHEST_STYLE = {
 const CHEST = { l: 12, r: 84, depth: 9, lift: 6, bodyTop: 40, bottom: 70, lidTop: 18 };   // the box's front face, the end's depth
 
 function chestSprite(kind) {
-  return makeAnimSprite(CHEST_FRAMES, 120, 100, 78, (g, w, h, f) => paintChest(g, w, h, kind, f), 2,
+  return makeAnimSprite(CHEST_FRAMES, 120, 100, 73, (g, w, h, f) => paintChest(g, w, h, kind, f), 2,
     (g, w, h, f) => paintChestGlow(g, w, h, kind, f), 2);
 }
 
@@ -1125,13 +1125,14 @@ function paintChest(g, w, h, kind, f) {
   // Shadow on the floor, darkest right under the box.
   const sh = g.createRadialGradient(w / 2, C.bottom + 2, 4, w / 2, C.bottom + 2, 50);
   sh.addColorStop(0, 'rgba(0,0,0,.6)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = sh; g.beginPath(); g.ellipse(w / 2 + 3, C.bottom + 2, 48, 7, 0, 0, TAU); g.fill();
+  g.fillStyle = sh; g.beginPath(); g.ellipse(w / 2 + 3, C.bottom - 1, 48, 4, 0, 0, TAU); g.fill();
+  g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(C.l - 1, C.bottom - 2, C.r - C.l + 2, 3);   // contact shadow under the base
 
   // The vault chest sits in a little drift of spilt gold.
   if (kind === 'vault') {
     const cr = seededRandom(91);
     for (let i = 0; i < 22; i++) {
-      const cx = 8 + cr() * 84, cy = C.bottom - 1 + cr() * 6, tilt = cr();
+      const cx = 8 + cr() * 84, cy = C.bottom - 2 + cr() * 4, tilt = cr();
       g.fillStyle = '#7a5410'; g.beginPath(); g.ellipse(cx + 0.5, cy + 0.5, 3, 1.2 + tilt, 0, 0, TAU); g.fill();
       g.fillStyle = '#e8b83a'; g.beginPath(); g.ellipse(cx, cy, 3, 1.2 + tilt, 0, 0, TAU); g.fill();
       g.fillStyle = '#fff0a0'; g.beginPath(); g.ellipse(cx - 0.8, cy - 0.3, 1.2, 0.4, 0, 0, TAU); g.fill();
@@ -1265,9 +1266,13 @@ const FOUNTAIN = { cx: 65, rimY: 88, rimRx: 56, rimRy: 13, base: 112, bowlY: 50,
 function paintFountain(g, w, h, f) {
   const F = FOUNTAIN, cx = F.cx, rnd = seededRandom(5);
   // Damp ground: a dark wet ring round the foot, and its shadow.
-  const wet = g.createRadialGradient(cx, F.base, 20, cx, F.base, 66);
-  wet.addColorStop(0, 'rgba(10,20,30,.55)'); wet.addColorStop(1, 'rgba(10,20,30,0)');
-  g.fillStyle = wet; g.beginPath(); g.ellipse(cx, F.base + 2, 64, 10, 0, 0, TAU); g.fill();
+  // The floor plane round the foot sits a little above the sprite's bottom edge (the nearest point of the basin
+  // touches it): a wet stain spreading out beside the basin, and a dark band of contact shadow hugging its foot.
+  const wet = g.createRadialGradient(cx, F.base - F.rimRy + 2, 30, cx, F.base - F.rimRy + 2, 66);
+  wet.addColorStop(0, 'rgba(10,20,30,.6)'); wet.addColorStop(1, 'rgba(10,20,30,0)');
+  g.save(); g.translate(cx, F.base - F.rimRy + 2); g.scale(1, 0.24); g.translate(-cx, -(F.base - F.rimRy + 2));
+  g.fillStyle = wet; g.beginPath(); g.arc(cx, F.base - F.rimRy + 2, 66, 0, TAU); g.fill(); g.restore();
+  g.fillStyle = 'rgba(0,0,0,.55)'; g.beginPath(); g.ellipse(cx, F.base - F.rimRy + 1, F.rimRx + 3, F.rimRy + 2.5, 0, 0, TAU); g.fill();
 
   // Basin wall: dressed stone blocks curving round, darker at the sides, moss at the foot.
   g.save();
@@ -1720,7 +1725,7 @@ function initRaycaster() {
   Ray.overImage = Ray.overCtx.createImageData(Ray.w, Ray.h);
   Ray.ovz = new Float32Array(Ray.w);
   Ray.sprites = {
-    fountain: makeAnimSprite(FOUNTAIN_FRAMES, 95, 130, 124, paintFountain, 4, paintFountainGlow, 1.6),
+    fountain: makeAnimSprite(FOUNTAIN_FRAMES, 95, 130, 115, paintFountain, 4, paintFountainGlow, 1.6),
     stairs: makeSprite(140, 130, paintStairs, 3),
     exit: makeSprite(70, 150, paintLadder, 4),
     key: makeSprite(80, 60, paintKey, 4),
