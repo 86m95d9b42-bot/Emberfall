@@ -176,7 +176,7 @@ function createParty(lineup = CLASSIC_LINEUP, names = [], mapSize = 'small') {
   const fresh = {
     version: 2, mapSize: applyMapSize(mapSize), heroes: {}, active: [], recruits: [], nextId: 1, gold: 60, stash: [],
     items: { potion: 2, greater: 0, recall: 1 },
-    deepest: 0, buffs: {}, quests: [], offers: [], floors: {}, recallPoint: null,
+    deepest: 0, buffs: {}, quests: [], offers: [], floors: {}, recallPoint: null, location: null,
     ascension: 0, victories: 0, lastVictory: null,
     stats: { kills: {}, bosses: 0, chests: 0, battles: 0, wipes: 0, depthKills: {}, bossesAt: {}, hunts: [] }, nextQuestId: 1,
   };
@@ -208,6 +208,7 @@ function restoreParty(saved) {
   const rp = saved.recallPoint;                                                // where the last Scroll of Recall was read
   merged.recallPoint = rp && typeof rp === 'object' && Number.isInteger(rp.depth) && rp.depth >= 1 && rp.depth <= FINAL_DEPTH
     && Number.isInteger(rp.x) && Number.isInteger(rp.y) ? { depth: rp.depth, x: rp.x, y: rp.y, dir: Number.isInteger(rp.dir) ? rp.dir : 0 } : null;
+  merged.location = validLocation(saved.location);                             // where the party was when the game closed
   merged.ascension = Math.max(0, Math.floor(Number(saved.ascension) || 0));
   merged.victories = Math.max(0, Math.floor(Number(saved.victories) || 0));
   // bounties: keep only well-formed ones, at most three taken and three posted
@@ -840,6 +841,26 @@ const LOCAL_SAVE_KEY = 'emberfall-save';
 /** The party as plain data for the save; kept floors are packed (they hold sets, maps and typed arrays). */
 const packParty = p => JSON.parse(JSON.stringify({ ...p, floors: packFloors(p.floors) }));
 
+/**
+ * Where the party is, so Continue can put it back there: { place: 'town' }, or { place: 'dungeon', depth, x, y, dir }.
+ * Mid-battle it is the cell the party fought from (the monsters are still there when it comes back). With
+ * "New each visit" floors, the floor itself goes along too, since it isn't kept with the others.
+ */
+function currentLocation() {
+  if (!dungeon || !explorer || screen === 'victory') return { place: 'town' };
+  const at = { place: 'dungeon', depth: dungeon.depth, x: explorer.x, y: explorer.y, dir: explorer.dir };
+  if (!keepFloors()) at.floor = packFloor(dungeon);
+  return at;
+}
+
+/** A saved location if it makes sense, otherwise null (Continue then goes to town). */
+function validLocation(at) {
+  if (!at || typeof at !== 'object' || at.place !== 'dungeon') return null;
+  if (!Number.isInteger(at.depth) || at.depth < 1 || at.depth > FINAL_DEPTH || !Number.isInteger(at.x) || !Number.isInteger(at.y) || !inMap(at.x, at.y)) return null;
+  return { place: 'dungeon', depth: at.depth, x: at.x, y: at.y, dir: Number.isInteger(at.dir) && at.dir >= 0 && at.dir < 4 ? at.dir : 0,
+    ...(at.floor && typeof at.floor === 'object' ? { floor: at.floor } : {}) };
+}
+
 /** A stand-in for an artifact db doc: same get()/set() shape, backed by localStorage. */
 function localSaveRef() {
   try {
@@ -914,13 +935,19 @@ const Save = {
     this.flush();
   },
 
+  /** For what happens all the time (each step and turn in the dungeon): one save a few seconds later. */
+  requestSoon() {
+    if (!this.ref || this.soonTimer) return;
+    this.soonTimer = setTimeout(() => { this.soonTimer = null; this.request(); }, 3000);
+  },
+
   async flush() {
     if (this.writing || !this.pending) return;
     this.pending = false;
     this.writing = true;
     this.status = 'saving';
     try {
-      await this.ref.set({ version: 1, savedAt: Date.now(), party: packParty(party) });
+      await this.ref.set({ version: 1, savedAt: Date.now(), party: { ...packParty(party), location: currentLocation() } });
       this.status = 'saved';
       this.data = null;
     } catch (e) {

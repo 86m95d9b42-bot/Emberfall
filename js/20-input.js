@@ -14,7 +14,9 @@ function menuButtons() {
   if (saved) {
     const lineup = (Array.isArray(saved.active) ? saved.active.map(id => saved.heroes[id]) : Object.values(saved.heroes)).filter(Boolean);
     const climb = saved.ascension ? `Ascension ${saved.ascension} · ` : saved.victories ? 'Victorious · ' : '';
-    entries.push(['continue', { label: 'Continue', subtitle: `${climb}${saved.gold} gold · deepest depth ${saved.deepest || '—'} · ${lineup.map(h => `${h.name} Lv ${h.level}`).join(', ')}` }]);
+    const at = party ? (dungeon && explorer ? { place: 'dungeon', depth: dungeon.depth } : null) : saved.location;
+    const where = at && at.place === 'dungeon' ? `In the dungeon, depth ${at.depth} · ` : '';
+    entries.push(['continue', { label: 'Continue', subtitle: `${where}${climb}${saved.gold} gold · deepest depth ${saved.deepest || '—'} · ${lineup.map(h => `${h.name} Lv ${h.level}`).join(', ')}` }]);
   } else if (!Save.loaded) {
     entries.push(['continue', { label: 'Continue', subtitle: 'Looking for your saved game…', enabled: false }]);
   }

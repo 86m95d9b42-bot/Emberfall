@@ -72,10 +72,21 @@ function returnToTown(message) {
   goToTown(message);
 }
 
+/** Carry on where the party was: mid-expedition in the dungeon (on the same floor, cell and facing) or in town. */
 function continueGame() {
   if (!party && Save.data) { party = restoreParty(Save.data); refillOffers(); }
-  if (party && party.buffs.shrine) { delete party.buffs.shrine; refreshAllHeroes(); }     // shrine blessings end with the expedition
-  if (party) goToTown('Welcome back to Emberfall.');
+  if (!party) return;
+  if (dungeon && explorer) { screen = 'explore'; return; }                                // back from the menu, still down there
+  const at = party.location;
+  party.location = null;
+  if (at && at.place === 'dungeon' && activeHeroes().some(h => h.hp > 0)) {
+    let floor = null;
+    try { floor = at.floor ? unpackFloor(at.depth, at.floor) : null; } catch (e) { /* made anew */ }
+    enterFloor(at.depth, at, false, { floor, resumed: true });
+    return;
+  }
+  if (party.buffs.shrine) { delete party.buffs.shrine; refreshAllHeroes(); }              // shrine blessings end with the expedition
+  goToTown('Welcome back to Emberfall.');
 }
 
 /**

@@ -209,7 +209,12 @@ function drawUpdateDialog() {
 Settings.load();
 // Start once every script has loaded: computer play (section 23) loads after this file, and a frame
 // drawn before it exists would fail.
-function boot() { Save.init(); startAudioEarly(); requestAnimationFrame(frame); Updater.check(); }
+function boot() {
+  Save.init(); startAudioEarly(); requestAnimationFrame(frame); Updater.check();
+  // Hidden (switching away, or closing) or leaving the page: save now, so Continue finds the party where it was.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) Save.request(); });
+  window.addEventListener('pagehide', () => Save.request());
+}
 if (!CONFIG.headless) {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();

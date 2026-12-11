@@ -582,6 +582,55 @@ test('Saved bounties survive a reload; broken ones are dropped', `
   assert(old.quests.length === 1 && questTitle(old.quests[0]) === 'Defeat a floor boss', 'an older boss bounty still reads');
 `);
 
+/* Closing the game and pressing Continue: what the save holds, then a fresh start from it. */
+const RESUME_SETUP = `
+  function closeAndContinue() {
+    const saved = JSON.parse(JSON.stringify({ ...packParty(party), location: currentLocation() }));
+    party = null; dungeon = null; explorer = null; screen = 'menu';
+    Save.data = saved;
+    continueGame();
+  }
+  function someFreeCell() {
+    for (let y = 0; y < DUNGEON.size; y++) for (let x = 0; x < DUNGEON.size; x++)
+      if (freeCell(x, y) && (x !== dungeon.start.x || y !== dungeon.start.y)) return { x, y };
+  }
+`;
+
+test('Continue puts the party back on the dungeon floor, cell and facing where the game closed', `
+  ${RESUME_SETUP}
+  party = createParty(); generateAllFloors(); enterFloor(3);
+  const spot = someFreeCell();
+  Object.assign(explorer, { x: spot.x, y: spot.y, dir: 2 });
+  const chests = dungeon.entities.filter(e => e.kind === 'chest').length;
+  dungeon.entities = dungeon.entities.filter(e => e.kind !== 'chest');     // looted before closing
+  closeAndContinue();
+  assert(screen === 'explore' && dungeon.depth === 3, 'back on depth 3, not ' + screen);
+  assert(explorer.x === spot.x && explorer.y === spot.y && explorer.dir === 2, 'same cell and facing');
+  assert(!dungeon.entities.some(e => e.kind === 'chest') || chests === 0, 'the floor as it was left');
+  assert(party.location === null, 'the location is used up once continued');
+`);
+
+test('Continue with "New each visit" floors brings back the very floor the party was on', `
+  ${RESUME_SETUP}
+  Settings.data.keepFloors = false;
+  party = createParty(); generateAllFloors(); enterFloor(2);
+  const spot = someFreeCell(), grid = dungeon.grid.map(r => r.join('')).join('/');
+  Object.assign(explorer, { x: spot.x, y: spot.y, dir: 1 });
+  closeAndContinue();
+  assert(screen === 'explore' && dungeon.depth === 2, 'back on depth 2');
+  assert(dungeon.grid.map(r => r.join('')).join('/') === grid, 'the same floor, not a new one');
+  assert(explorer.x === spot.x && explorer.y === spot.y && explorer.dir === 1, 'same cell and facing');
+`);
+
+test('Continue goes to town when the game closed in town, or the location is nonsense', `
+  ${RESUME_SETUP}
+  party = createParty(); generateAllFloors(); goToTown();
+  closeAndContinue();
+  assert(screen === 'town' && !dungeon, 'in town');
+  const back = restoreParty({ ...JSON.parse(JSON.stringify(packParty(party))), location: { place: 'dungeon', depth: 99, x: 1, y: 1 } });
+  assert(back.location === null, 'a bad location is dropped');
+`);
+
 (async () => {
   let failed = 0;
   for (const { name, body } of tests) {

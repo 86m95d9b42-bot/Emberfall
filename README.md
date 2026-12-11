@@ -67,6 +67,9 @@ dialog shows it. A copy older than the published version shows *Update available
 ## Saves
 
 - Settings and game progress are stored in `localStorage` (`emberfall-settings` and `emberfall-save`).
+- The save also records where the party is: in town, or on a dungeon floor with its cell and facing. **Continue**
+  puts it back there. It saves after every few steps in the dungeon and whenever the game is hidden or closed.
+  If the game closed mid-battle, the party is back on the cell it fought from with the monsters still there.
 - **Each device and browser keeps its own save.** Installing on several devices doesn't sync
   progress between them.
 - When the game runs as a Claude artifact, it saves to the artifact's storage instead.

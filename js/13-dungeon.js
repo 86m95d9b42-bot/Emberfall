@@ -844,11 +844,12 @@ const freeCell = (x, y) => inMap(x, y) && !isSolid(x, y)
 
 /**
  * Arrive on a floor: at its start, or at `at` ({ x, y, dir }), the spot where a Scroll of Recall was read
- * (or, with `climbed`, the stairs down the party just came back up).
+ * (or, with `climbed`, the stairs down the party just came back up; with `resumed`, where it was when the game closed).
  * Every floor has a ladder at its start: on depth 1 it leads home, deeper it climbs to the floor above.
  */
-function enterFloor(depth, at = null, climbed = false) {
-  dungeon = floorFor(depth);
+function enterFloor(depth, at = null, climbed = false, { floor = null, resumed = false } = {}) {
+  if (floor && keepFloors()) (party.floors || (party.floors = {}))[depth] = floor;
+  dungeon = floor || floorFor(depth);                                         // floor: a saved "New each visit" floor, when continuing
   dungeon.overlay = null;
   for (const e of dungeon.entities) { e.rx = e.x; e.ry = e.y; }
   const back = !!dungeon.visited || dungeon.entities.some(e => e.kind === 'exit');   // a kept floor the party has been on before
@@ -870,7 +871,8 @@ function enterFloor(depth, at = null, climbed = false) {
   const theme = themeById(dungeon.theme);
   const first = depth === 1 || themeFor(depth - 1).id !== theme.id;
   const hunt = huntHere(depth), huntNote = hunt ? ` ${hunt.name} lurks somewhere on this floor.` : '';
-  if (recalled && climbed) showMessage(`The party climbs back up to depth ${depth}, at the foot of the stairs down.${huntNote}`, hunt ? 5200 : 3800);
+  if (recalled && resumed) showMessage(`Depth ${depth}. The party picks up where it left off.${huntNote}`, hunt ? 5200 : 3800);
+  else if (recalled && climbed) showMessage(`The party climbs back up to depth ${depth}, at the foot of the stairs down.${huntNote}`, hunt ? 5200 : 3800);
   else if (recalled) showMessage(`Depth ${depth}. The party steps out where the scroll was read.${huntNote}`, hunt ? 5200 : 3800);
   else if (back) showMessage(`Depth ${depth}, just as the party left it. ${depth === 1 ? 'The ladder home is here.' : `The ladder up to depth ${depth - 1} is here.`}${huntNote}`, hunt ? 5200 : 3800);
   else showMessage((depth === 1 ? 'The party enters the dungeon. Find the stairs down.'
@@ -898,6 +900,7 @@ function exploreCommand(command) {
     explorer.dir = (explorer.dir + turn + 4) % 4;
     explorer.angle += turn * Math.PI / 2;
     Sound.play('turnStep');
+    Save.requestSoon();
     return animateExplorer(explorer.x, explorer.y, fromAngle, 150, null);
   }
 
@@ -1073,6 +1076,7 @@ function springTrap(trap) {
 /** After arriving on a cell: reveal the map, spring or disarm traps, use whatever is here, then let enemies move. */
 function finishStep() {
   revealAround();
+  Save.requestSoon();                                                          // so closing the game keeps the party's spot
   const notes = [];
   const trap = dungeon.entities.find(e => e.kind === 'trap' && e.x === explorer.x && e.y === explorer.y);
   if (trap) {
