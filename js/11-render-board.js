@@ -116,13 +116,22 @@ function drawNote(g, x, y, color) {
   limb(g, x + 1.4, y - 6, x + 3.4, y - 4.6, 0.9, color);
 }
 
-function drawBow(g, wood) {
+/** A bow held at its grip (0, 0). While shooting, pose.draw (0..1) pulls the string back with an arrow nocked. */
+function drawBow(g, wood, pose = null) {
+  const pull = pose && pose.action === 'shoot' ? BOW_PULL * easeInOut(pose.draw || 0) : 0;
+  const bend = 1.15 + pull * 0.012;                                                // the limbs flex as it draws
   g.strokeStyle = wood; g.lineWidth = 2.4; g.lineCap = 'round';
-  g.beginPath(); g.arc(-10, 0, 10, -1.15, 1.15); g.stroke();
-  const top = [-10 + Math.cos(-1.15) * 10, Math.sin(-1.15) * 10];
-  const bottom = [-10 + Math.cos(1.15) * 10, Math.sin(1.15) * 10];
-  limb(g, ...top, ...bottom, '#eee', 0.8);
+  g.beginPath(); g.arc(-10, 0, 10, -bend, bend); g.stroke();
+  const top = [-10 + Math.cos(-bend) * 10, Math.sin(-bend) * 10];
+  const bottom = [-10 + Math.cos(bend) * 10, Math.sin(bend) * 10];
+  if (!pull) { limb(g, ...top, ...bottom, '#eee', 0.8); return; }
+  const nock = [top[0] - pull, 0];
+  limb(g, ...top, ...nock, '#eee', 0.8); limb(g, ...nock, ...bottom, '#eee', 0.8);
+  limb(g, nock[0], 0, 3.5, 0, 1, '#8a6a4a');                                       // the arrow
+  polygon(g, [[3, -1.4], [6, 0], [3, 1.4]], '#cfd6db', OUTLINE, 0.4);
+  polygon(g, [[nock[0], 0], [nock[0] + 2.6, -1.3], [nock[0] + 2.6, 1.3]], '#c84a3a');
 }
+const BOW_PULL = 7;                                                                // how far back a full draw takes the string
 
 const LOOKS = {
   merchant: {
@@ -229,7 +238,7 @@ const LOOKS = {
       g.strokeStyle = 'rgba(255,255,255,.14)'; g.lineWidth = 1; g.beginPath(); g.arc(1, -38, 8, Math.PI * 1.1, Math.PI * 1.45); g.stroke();
       polygon(g, [[-3, -46.5], [-9, -52], [-4.5, -45]], '#c84a3a');                  // a feather in the hood
     },
-    weapon(g) { drawBow(g, '#8a5a2c'); },
+    weapon(g, pose) { drawBow(g, '#8a5a2c', pose); },
   },
 
   mage: {
@@ -336,7 +345,7 @@ const LOOKS = {
       limb(g, 0.5, -31.8, 8, -31.8, 0.5, '#1a1a1a');
     },
     weapon(g, pose) {
-      drawBow(g, '#5a3a20');
+      drawBow(g, '#5a3a20', pose);
       limb(g, -10, 0, 2, 0, 0.9, '#8a7a5a');                                     // an arrow on the string
       polygon(g, [[2, -1.2], [4.4, 0], [2, 1.2]], '#9aa3aa');
       polygon(g, [[-10, 0], [-12, -1.6], [-11, 0], [-12, 1.6]], '#6a2a2a');
@@ -1292,6 +1301,123 @@ shaman: {
   },
 };
 
+/* ---- How each figure moves when it acts ----
+ *   strike  'slash' (the default: raise the weapon high behind and bring it down) or 'thrust' (draw back, then stab or punch)
+ *   bow     its weapon is a bow: held upright, drawn and loosed when it shoots
+ *   magic   the colour its spells glow (casters only); focus: where on the weapon the glow gathers, in the hand's frame
+ */
+const ANIM_STYLES = {
+  rogue: { strike: 'thrust' }, goblin: { strike: 'thrust' }, zombie: { strike: 'thrust' },
+  monk: { strike: 'thrust', magic: '#ffd890' }, bard: { strike: 'thrust', magic: '#ff9ad8' },
+  imp: { strike: 'thrust', magic: '#ff8a3c' }, siren: { strike: 'thrust', magic: '#8ae8ff', focus: [2, -4] },
+  ranger: { bow: true }, archer: { bow: true },
+  mage: { magic: '#ffa040', focus: [1, -28] }, druid: { magic: '#9aff7a', focus: [1, -27] },
+  shaman: { magic: '#ffe060', focus: [1, -25] }, necromancer: { magic: '#8aff8a', focus: [1, -27] },
+  lich: { magic: '#c08aff', focus: [1, -29] }, cleric: { magic: '#ffe9a0', focus: [4.6, -13.5] },
+  paladin: { magic: '#ffe9a0' }, emberKing: { magic: '#ff7a30', focus: [3, -16] },
+  ghost: { magic: '#bfe0ff' }, golem: { magic: '#ff7a30' }, spiderQueen: { magic: '#c08aff' }, bloat: { magic: '#b0e05a' },
+};
+for (const [type, style] of Object.entries(ANIM_STYLES)) if (LOOKS[type]) Object.assign(LOOKS[type], style);
+
+const easeInOut = t => t * t * (3 - 2 * t);
+const easeOut = t => 1 - (1 - t) ** 3;
+const mix = (a, b, t) => a + (b - a) * t;
+const ARM_REST = Math.atan2(FIGURE.handDrop, 1);              // the weapon arm's direction from the shoulder at rest
+const WIND = { slash: 0.36, thrust: 0.4 };                    // how much of a strike is the wind-up
+const STRIKE_POSE = {                                         // arm angle (negative raises it forward), push along the shoulder, lean
+  slash: { wind: { arm: -3.3, dx: -1, lean: -0.12, far: [4, -4] }, hit: { arm: -0.85, dx: 2, lean: 0.18, far: [-3, 1] } },
+  thrust: { wind: { arm: 0.55, dx: -2.5, lean: -0.08, far: [3, -2] }, hit: { arm: -1.45, dx: 3.5, lean: 0.16, far: [-3, 1] } },
+};
+
+/**
+ * Where a humanoid's limbs go for what it is doing (drawFigure follows this). pose.action is
+ *   strike   swing 0..1: wind up, then the blow lands at 1      recover  swing 1..0: follow through and settle
+ *   cast     arms raised, the focus glowing (pose.cast 0..1)   hurl     a spell flung at the target
+ *   shoot    a bow drawn (pose.draw 0..1)                       loose    the arrow away, bow arm still out
+ * plus walking (pose.walk, pose.stride), a flinch (pose.hurt 1..0) and falling (pose.dying 0..1) on top.
+ * No action with swing > 0 (screens outside battle) just raises the weapon arm, as it always did.
+ */
+function figureMotion(look, pose) {
+  const m = { arm: 0, armDx: 0, lean: 0, far: [0, 0], step: [0, 0], lift: [0, 0], bob: 0, nod: 0, shut: false, smear: null, upright: false, aim: 0, glow: 0 };
+  const act = pose.action, s = pose.swing || 0, style = look.strike === 'thrust' ? 'thrust' : 'slash';
+
+  if (pose.walk) {                                            // arms swing against the legs, feet lift as they come through
+    m.arm += pose.walk * 0.075; m.far[0] += pose.walk * 0.8; m.lean += 0.05;
+    if (pose.stride != null) {
+      const c = Math.cos(pose.stride);
+      m.lift = [Math.max(0, -c) * 2.4, Math.max(0, c) * 2.4];
+      m.bob = -Math.abs(c) * 1.2;
+    }
+  }
+
+  if (!act) m.arm -= s * 1.1;
+  else if (act === 'strike' || act === 'recover') {
+    const { wind, hit } = STRIKE_POSE[style], cut = WIND[style];
+    let from = wind, to = hit, t;
+    if (act === 'strike' && s < cut) { from = { arm: 0, dx: 0, lean: 0, far: [0, 0] }; to = wind; t = easeInOut(s / cut); }
+    else if (act === 'strike') { t = easeOut((s - cut) / (1 - cut)); m.step = [-1.5 * t, 3 * t]; }
+    else { from = hit; to = { arm: 0, dx: 0, lean: 0, far: [0, 0] }; t = easeInOut(1 - s); m.step = [-1.5 * s, 3 * s]; }
+    m.arm += mix(from.arm, to.arm, t); m.armDx += mix(from.dx, to.dx, t); m.lean += mix(from.lean, to.lean, t);
+    m.far[0] += mix(from.far[0], to.far[0], t); m.far[1] += mix(from.far[1], to.far[1], t);
+    if (act === 'recover' && style === 'slash') m.arm += 0.75 * Math.sin((1 - s) * Math.PI);   // the blade carries on down before it comes back
+    const fresh = act === 'strike' ? (s > cut ? 1 : 0) : clamp(1 - (1 - s) / 0.45, 0, 1);       // how bright the blur of the blow is
+    if (fresh > 0) m.smear = { style, from: style === 'slash' ? Math.max(wind.arm, m.arm - 2.2) : m.arm, to: m.arm, alpha: fresh };
+  } else if (act === 'cast') {
+    const c = pose.cast || 0, T = pose.castT || 0;
+    m.arm += -2.45 * c + Math.sin(T * 31) * 0.035 * c;       // focus held high, trembling with the power
+    m.lean -= 0.07 * c; m.far[0] += 5 * c; m.far[1] -= 11 * c; m.nod -= 0.12 * c;
+    m.glow = c * (1 + Math.max(0, pose.draw || 0) * 0.6);
+  } else if (act === 'hurl') {
+    m.arm += -1.55; m.armDx += 2.5; m.lean += 0.1; m.far[0] -= 3; m.step = [-1, 2]; m.glow = 0.6;
+  } else if (act === 'shoot' || act === 'loose') {
+    m.aim = act === 'shoot' ? easeInOut(Math.min(1, (pose.draw || 0) * 2)) : 1;
+    m.arm += -(ARM_REST - 0.05) * m.aim; m.upright = look.bow; m.lean -= 0.04 * m.aim;
+    if (act === 'loose') { m.far[0] -= 4; m.far[1] -= 2; m.aim = 0; }   // the drawing hand flies back on release
+  }
+
+  if (pose.hurt > 0) {                                        // a flinch: head snaps back, eyes squeezed shut, arms thrown out
+    const k = easeInOut(Math.min(1, pose.hurt));
+    m.nod -= 0.3 * k; m.arm += 0.55 * k; m.far[0] -= 4 * k; m.far[1] -= 5 * k; m.lean -= 0.1 * k; m.shut = m.shut || k > 0.25;
+  }
+  if (pose.dying > 0) { const f = pose.dying; m.nod -= 0.2 * f; m.arm += 0.8 * f; m.far[0] -= 3 * f; m.far[1] -= 6 * f; m.shut = true; }
+  return m;
+}
+
+/** The blur of a blow, drawn from the shoulder: a fading arc for a swing, streaks behind the hand for a thrust. */
+function drawSmear(g, smear, reach) {
+  g.save();
+  if (smear.style === 'slash') {
+    const a0 = ARM_REST + smear.from, a1 = ARM_REST + smear.to;
+    if (a1 - a0 > 0.15) {
+      g.beginPath(); g.arc(0, 0, reach, a0, a1); g.arc(0, 0, reach * 0.45, a1, a0, true); g.closePath();
+      const grad = g.createRadialGradient(0, 0, reach * 0.45, 0, 0, reach);
+      grad.addColorStop(0, 'rgba(255,255,255,0)'); grad.addColorStop(1, `rgba(255,255,255,${0.45 * smear.alpha})`);
+      g.fillStyle = grad; g.fill();
+      g.strokeStyle = `rgba(255,255,255,${0.75 * smear.alpha})`; g.lineWidth = 1.4; g.lineCap = 'round';
+      g.beginPath(); g.arc(0, 0, reach, a0 + (a1 - a0) * 0.35, a1); g.stroke();
+    }
+  } else {
+    const a = ARM_REST + smear.to, ux = Math.cos(a), uy = Math.sin(a), hx = ux * reach * 0.6, hy = uy * reach * 0.6;
+    g.strokeStyle = `rgba(255,255,255,${0.6 * smear.alpha})`; g.lineWidth = 0.9; g.lineCap = 'round';
+    for (const o of [-3, 0, 3]) {
+      const len = o ? 8 : 12;
+      g.beginPath(); g.moveTo(hx - uy * o - ux * 3, hy + ux * o - uy * 3); g.lineTo(hx - uy * o - ux * len, hy + ux * o - uy * len); g.stroke();
+    }
+  }
+  g.restore();
+}
+
+/** A gathering glow and motes circling a caster's focus. */
+function drawSpellGlow(g, x, y, color, amount, T) {
+  if (!(amount > 0)) return;
+  softGlow(g, x, y, (9 + 2.5 * Math.sin(T * 11)) * amount, `${color}cc`);
+  ball(g, x, y, 1.6 * amount, '#ffffff');
+  for (let i = 0; i < 3; i++) {
+    const a = T * 7 + i * TAU / 3, r = 6.5 * amount;
+    ball(g, x + Math.cos(a) * r, y + Math.sin(a) * r * 0.6, 0.9, color);
+  }
+}
+
 /** Spiders: eight jointed legs, a hairy bulbous abdomen, a cluster of eyes and fangs; the queen wears a crown. */
 function drawSpider(g, pose, abdomenColor, headColor, queen) {
   g.save(); g.scale(1.35, 1.35);
@@ -1448,40 +1574,53 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
   // A look's `idle` tunes this: breath (how heavily it breathes), sway, nod, menace (how much the weapon
   // arm stirs), ready (weapon held raised), loll (a head that hangs and rolls, for the undead).
   const alive = pose.t != null, T = idleClock(pose), idle = look.idle || {};
-  const still = alive && !pose.walk && !pose.swing;
+  const motion = figureMotion(look, pose);
+  const still = alive && !pose.walk && !pose.swing && !pose.action && !(pose.hurt > 0.05) && !pose.dying;
   const shift = still ? Math.sin(T * 0.45) * 0.45 * (idle.sway || 1) : 0;                 // weight from foot to foot
   const glance = still ? Math.pow(Math.max(0, Math.sin(T * 0.23 + 1)), 8) : 0;            // now and then, a look up and about
-  const nod = alive ? Math.sin(T * 0.9) * 0.03 * (idle.nod || 1) - glance * 0.14 + (idle.loll ? 0.1 + Math.sin(T * 0.6) * idle.loll : 0) : 0;
+  const nod = (alive ? Math.sin(T * 0.9) * 0.03 * (idle.nod || 1) - glance * 0.14 + (idle.loll ? 0.1 + Math.sin(T * 0.6) * idle.loll : 0) : 0) + motion.nod;
   const armIdle = still ? Math.sin(T * 1.25) * 0.07 * (idle.menace || 1) - (idle.ready || 0) : 0;
   const farDrift = still ? Math.sin(T * 1.05 + 1.2) * 0.9 : 0;
-  const shut = alive && !bony && look.blink !== false && blinking(T, pose.seed || 0);
+  const shut = !bony && look.blink !== false && (motion.shut || (alive && blinking(T, pose.seed || 0)));
   const pupil = still ? Math.sin(T * 0.37 + 2) * 0.35 + glance * 0.3 : 0;
 
   look.back?.(g, pose);
 
-  // Legs (far leg darker), or feet peeking out under a robe.
+  // Legs (far leg darker), or feet peeking out under a robe. A step plants a foot forward; walking lifts each foot as it comes through.
   for (const side of [-1, 1]) {
+    const i = side < 0 ? 0 : 1, step = motion.step[i], up = motion.lift[i];
     const x = side * 3.4 * build + (look.robe ? 0 : pose.walk * side);
     const far = side < 0;
-    if (look.robe) { ball(g, x + 1.5, -1.2, 2.6, far ? '#2a1a10' : '#3a2416'); continue; }
-    arm(x, -14, x + pose.walk * side * 0.4, -3, (limbW + 0.5) * build, look.legs, far ? 0.72 : 1);
+    if (look.robe) { ball(g, x + 1.5 + step, -1.2 - up, 2.6, far ? '#2a1a10' : '#3a2416'); continue; }
+    arm(x, -14, x + pose.walk * side * 0.4 + step, -3 - up, (limbW + 0.5) * build, look.legs, far ? 0.72 : 1);
+    const fx = x + step;
+    g.save(); g.translate(0, -up);
     if (look.boots) {
-      roundRectPath(g, x - 3 * build, -4.6, 7 * build, 4.6, 1.8);
+      roundRectPath(g, fx - 3 * build, -4.6, 7 * build, 4.6, 1.8);
       g.fillStyle = far ? shadeHex(look.boots, 0.72) : look.boots; g.fill();
       g.strokeStyle = OUTLINE; g.lineWidth = 0.9; g.stroke();
-      limb(g, x - 2 * build, -4, x + 2.6 * build, -4, 0.9, lightHex(look.boots, far ? 0.1 : 0.25));   // cuff
-      ball(g, x + 2.4 * build, -2.6, 0.9, `rgba(255,255,255,${far ? 0.08 : 0.18})`);                  // toe shine
-      limb(g, x - 2.6 * build, -0.5, x + 3.4 * build, -0.5, 0.8, 'rgba(0,0,0,.35)');                  // sole
+      limb(g, fx - 2 * build, -4, fx + 2.6 * build, -4, 0.9, lightHex(look.boots, far ? 0.1 : 0.25));   // cuff
+      ball(g, fx + 2.4 * build, -2.6, 0.9, `rgba(255,255,255,${far ? 0.08 : 0.18})`);                  // toe shine
+      limb(g, fx - 2.6 * build, -0.5, fx + 3.4 * build, -0.5, 0.8, 'rgba(0,0,0,.35)');                  // sole
     } else {
-      ball(g, x + 1.2, -1.6, 2.4 * build, far ? shadeHex(look.skin, 0.75) : look.skin);
+      ball(g, fx + 1.2, -1.6, 2.4 * build, far ? shadeHex(look.skin, 0.75) : look.skin);
     }
+    g.restore();
   }
 
   g.save();
-  g.translate(shift, pose.breathe * (alive ? idle.breath || 1 : 1));
+  g.translate(shift, pose.breathe * (alive ? idle.breath || 1 : 1) + motion.bob);
+  if (motion.lean) { const hip = look.robe ? -4 : -13; g.translate(0, hip); g.rotate(motion.lean); g.translate(0, -hip); }   // the body leans into a blow, back from a hit
+
+  // The weapon arm's angle, and where its hand ends up (a bow's string hand reaches for it).
+  const armAngle = motion.arm + armIdle;
+  const nearHand = [shoulderX + motion.armDx + Math.cos(armAngle) - FIGURE.handDrop * Math.sin(armAngle), FIGURE.shoulderY + Math.sin(armAngle) + FIGURE.handDrop * Math.cos(armAngle)];
+  const stringHand = motion.upright && motion.aim > 0
+    ? [nearHand[0] - 5.9 - BOW_PULL * easeInOut(pose.draw || 0), nearHand[1]] : null;
 
   // Far arm, drifting a little while idle.
-  const farHand = [-shoulderX - 1 + farDrift * 0.4, FIGURE.shoulderY + FIGURE.handDrop + farDrift * 0.3];
+  let farHand = [-shoulderX - 1 + farDrift * 0.4 + motion.far[0], FIGURE.shoulderY + FIGURE.handDrop + farDrift * 0.3 + motion.far[1]];
+  if (stringHand) farHand = [mix(farHand[0], stringHand[0], motion.aim), mix(farHand[1], stringHand[1], motion.aim)];
   arm(-shoulderX, FIGURE.shoulderY, ...farHand, limbW * build, look.sleeve, 0.72);
   hand(...farHand, 2.3 * build, 0.8);
   if (look.offhand) { g.save(); g.translate(...farHand); look.offhand(g, pose); g.restore(); }
@@ -1558,15 +1697,19 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
   g.restore();
   look.front?.(g, pose);
 
-  // Near arm with weapon; it swings forward while attacking, and shifts its grip a little while idle.
+  // Near arm with weapon: it winds up and strikes, raises a spell, draws a bow, and shifts its grip a little while idle.
   g.save();
-  g.translate(shoulderX, FIGURE.shoulderY);
-  g.rotate(-pose.swing * 1.1 + armIdle);
+  g.translate(shoulderX + motion.armDx, FIGURE.shoulderY);
+  if (motion.smear) drawSmear(g, motion.smear, FIGURE.handDrop + (look.bow ? 6 : 17));
+  g.rotate(armAngle);
   arm(0, 0, 1, FIGURE.handDrop, limbW * build, look.sleeve, 1);
   g.translate(1, FIGURE.handDrop);
+  if (motion.upright) g.rotate(-armAngle);                                           // a bow stays upright in the hand
   look.weapon?.(g, pose);
+  if (look.magic && motion.glow) drawSpellGlow(g, ...(look.focus || [0, 0]), look.magic, motion.glow, pose.castT || T);
   hand(0, 0, 2.3 * build, 1);
   g.restore();
+  if (stringHand && motion.aim > 0.4) hand(...stringHand, 2.2 * build, 0.9);         // the hand drawing the string, in front
 
   g.restore();
 }
@@ -2089,6 +2232,74 @@ function drawBramble(b) {
 const FIGURE_SCALE = 1.15;   // overall size of characters on the board
 const figureSize = unit => FIGURE_SCALE * (unit.def.size || 1) * unit.scale * (unit.elite ? 1.2 : 1);
 
+/**
+ * A battle unit's pose for drawFigure, from what the rules have it doing (see figureMotion). A held swing
+ * with no other action is a spell or a war cry; the moment it starts is noted so the cast can build up.
+ */
+function unitPose(unit, now) {
+  const scale = Math.max(0.05, Settings.timeScale());
+  const casting = unit.swing > 0 && (!unit.action || unit.action === 'cast') && !unit.dead;
+  if (!casting) unit.castStart = 0;
+  else if (!unit.castStart) unit.castStart = now;
+  const stride = now / (45 * Math.max(0.25, scale));
+  return {
+    walk: unit.walking ? Math.sin(stride) * 3.5 : 0, stride: unit.walking ? stride : null,
+    breathe: Math.sin(now / 320 + unit.id * 1.7) * 0.7,
+    swing: unit.swing, action: unit.action || (casting ? 'cast' : null), draw: unit.draw,
+    cast: casting ? easeInOut(clamp((now - unit.castStart) / (180 * scale), 0, 1)) : 0,
+    castT: casting ? (now - unit.castStart) / 1000 / scale : 0,
+    hurt: unit.hurt || 0, dying: unit.fall || 0,
+    t: now / 1000, seed: unit.id,
+  };
+}
+
+/**
+ * Whole-body motion, about the feet in the figure's own frame (+x is the way it faces, a positive turn
+ * leans it forward). Every unit gets this; humanoids get it gentler, since their limbs do much of the work.
+ */
+function bodyMotion(unit, look, pose, now) {
+  const m = { dx: 0, dy: 0, rot: 0, sx: 1, sy: 1 }, custom = !!look.custom, k = custom ? 1 : 0.5, s = pose.swing || 0;
+  if (pose.action === 'strike') {
+    const cut = WIND[look.strike === 'thrust' ? 'thrust' : 'slash'];
+    if (s < cut) { const w = easeInOut(s / cut); m.rot -= 0.15 * w * k; m.sy -= 0.07 * w * k; m.sx += 0.05 * w * k; }
+    else { const q = easeOut((s - cut) / (1 - cut)); m.rot += mix(-0.15, 0.22, q) * k; m.sx += mix(0.05, custom ? 0.12 : 0.03, q); m.sy += mix(-0.07, custom ? 0.04 : 0, q) * k; }
+  } else if (pose.action === 'recover') m.rot += 0.22 * s * k;
+  else if (pose.action === 'hurl') m.rot += 0.1 * k;
+  else if (pose.action === 'cast') {
+    m.dy -= 3 * pose.cast; m.rot -= 0.05 * pose.cast * k;
+    if (custom) { const throb = 1 + 0.045 * Math.sin(pose.castT * 14) * pose.cast; m.sx *= throb; m.sy *= 2 - throb; }
+  }
+  if (custom && pose.walk) { m.rot += Math.sin(pose.stride) * 0.07; m.dy -= Math.abs(Math.cos(pose.stride)) * 1.4; }
+  if (pose.hurt > 0) {                                                   // knocked back, squashed, shaking
+    const h = easeInOut(Math.min(1, pose.hurt)), away = (unit.hurtDir || -unit.facing) * unit.facing;
+    m.rot += away * 0.2 * h; m.dx += away * 5 * h + Math.sin(now / 17) * 1.3 * h * h;
+    m.sx += 0.07 * h; m.sy -= 0.08 * h;
+  }
+  if (pose.dying > 0) m.rot += (unit.hurtDir ? unit.hurtDir * unit.facing : -1) * 1.4 * easeInOut(pose.dying);   // topples the way the blow pushed it
+  return m;
+}
+
+/** A ring of runes turning at a caster's feet while a spell builds. */
+function drawCastCircle(foot, size, color, amount, T) {
+  ctx.save();
+  ctx.translate(foot.x, foot.y + 1); ctx.scale(1, Hex.K);
+  const r = Hex.S * 0.62 * Math.max(1, size * 0.85) * amount;
+  ctx.globalAlpha *= 0.85 * amount;
+  softGlow(ctx, 0, 0, r * 1.1, `${color}55`);
+  ctx.strokeStyle = color; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.stroke();
+  ctx.lineWidth = 1.2; ctx.setLineDash([4, 5]); ctx.lineDashOffset = -T * 40;
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.76, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = color;
+  for (let i = 0; i < 6; i++) {                                         // rune marks riding the ring
+    const a = T * 1.6 + i * TAU / 6;
+    ctx.save(); ctx.translate(Math.cos(a) * r * 0.88, Math.sin(a) * r * 0.88); ctx.rotate(a);
+    ctx.fillRect(-1, -2.2, 2, 4.4); ctx.fillRect(-2.2, -1, 4.4, 2);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function drawUnit(unit, now) {
   const foot = footOf(unit);
   const size = figureSize(unit);
@@ -2120,14 +2331,17 @@ function drawUnit(unit, now) {
     }
   }
 
+  const pose = unitPose(unit, now);
+  if (pose.action === 'cast' && look.magic && pose.cast > 0) drawCastCircle(foot, size, look.magic, pose.cast, pose.castT);
+
   ctx.translate(foot.x, foot.y - lift);
   ctx.scale(size * unit.facing, size);
-  drawFigure(ctx, look, {
-    walk: unit.walking ? Math.sin(now / 45) * 3.5 : 0,
-    breathe: Math.sin(now / 320 + unit.id * 1.7) * 0.7,
-    swing: unit.swing,
-    t: now / 1000, seed: unit.id,
-  });
+  const body = bodyMotion(unit, look, pose, now);
+  ctx.translate(body.dx, body.dy);
+  if (body.rot) ctx.rotate(body.rot);
+  if (body.sx !== 1 || body.sy !== 1) ctx.scale(body.sx, body.sy);
+  drawFigure(ctx, look, pose);
+  if (look.custom && look.magic && pose.cast > 0) drawSpellGlow(ctx, 5, (look.top || -40) * 0.55, look.magic, pose.cast, pose.castT);
   ctx.restore();
 
   if (unit.flash > 0) {                                               // hit flash

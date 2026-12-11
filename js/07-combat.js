@@ -142,8 +142,10 @@ async function lunge(attacker, target) {
   const a = footOf(attacker), b = footOf(target);
   const len = Math.hypot(b.x - a.x, b.y - a.y) || 1, reachPx = Hex.S * 0.55;
   faceToward(attacker, b.x);
-  await Fx.tween(130, p => {
+  attacker.action = 'strike';
+  await Fx.tween(190, p => {                                                       // wind up, then the blow (see nearArmPose)
     attacker.swing = p;
+    p = Math.max(0, (p - 0.3) / 0.7);                                              // stepping in only as the blow falls
     attacker.offsetX = (b.x - a.x) / len * reachPx * p;
     attacker.offsetY = (b.y - a.y) / len * reachPx * p;
   });
@@ -151,9 +153,11 @@ async function lunge(attacker, target) {
 
 async function recoil(attacker) {
   const ox = attacker.offsetX, oy = attacker.offsetY;
-  await Fx.tween(140, p => { attacker.offsetX = ox * (1 - p); attacker.offsetY = oy * (1 - p); attacker.swing = 1 - p; });
+  attacker.action = 'recover';                                                     // follow through, then settle back
+  await Fx.tween(170, p => { attacker.offsetX = ox * (1 - p); attacker.offsetY = oy * (1 - p); attacker.swing = 1 - p; });
   attacker.offsetX = attacker.offsetY = 0;
   attacker.swing = 0;
+  attacker.action = null;
 }
 
 const PROJECTILE_SOUNDS = { arrow: 'bow', thorn: 'thorn', shadow: 'shadow', web: 'web', hook: 'whoosh' };
@@ -165,6 +169,10 @@ async function fireProjectile(attacker, target, kind) {
   Sound.play(PROJECTILE_SOUNDS[kind] || 'bolt', { x: a.x });
   faceToward(attacker, b.x);
   attacker.swing = 0.6;
+  attacker.action = kind === 'arrow' ? 'shoot' : 'cast';
+  await Fx.tween(170, p => { attacker.draw = p; });                                // draw the bow, or gather the spell
+  attacker.draw = 0;                                                               // and let fly
+  attacker.action = kind === 'arrow' ? 'loose' : 'hurl';
   const duration = clamp(Math.hypot(b.x - a.x, b.y - a.y) * 1.1, 170, 420);
   const angle = Math.atan2(b.y - a.y, b.x - a.x);
   await Fx.effect(duration, (g, p) => {
@@ -179,6 +187,7 @@ async function fireProjectile(attacker, target, kind) {
     }
   });
   attacker.swing = 0;
+  attacker.action = null;
 }
 
 /**
@@ -212,6 +221,8 @@ async function dealDamage(target, amount, { ignoreArmor = false, pierce = 0, lab
   }
   target.hp = Math.max(0, target.hp - damage);
   target.flash = 1;
+  target.hurt = 1;                                                                 // flinch away from whoever struck (backward from a hazard)
+  target.hurtDir = striker && striker !== target && !hazard && Math.abs(target.x - striker.x) > 1 ? Math.sign(target.x - striker.x) : -target.facing;
   if (['BURN', 'LAVA', 'FIRE'].includes(label)) target.scorched = true;          // fire stops a Cave Troll regrowing
 
   const body = bodyOf(target), top = body.y - (target.def.large ? 44 : 32);
@@ -232,7 +243,8 @@ async function kill(unit) {
   Sound.play(unit.team === 'hero' ? 'heroFall' : ['archer', 'lich'].includes(unit.type) ? 'bones' : unit.type === 'ghost' ? 'wail' : 'death', { x: body.x });
   Fx.burst(body.x, body.y, { count: 26, color: unit.team === 'hero' ? '#ff8a8a' : '#d5dc9a', speed: 170, life: 0.8, size: 4, gravity: 120 });
   Fx.addShake(unit.def.boss ? 10 : 4);
-  await Fx.tween(420, p => { unit.alpha = 1 - p; unit.scale = 1 - 0.25 * p; });
+  unit.action = null; unit.swing = 0; unit.draw = 0;
+  await Fx.tween(520, p => { unit.fall = p; unit.alpha = 1 - Math.max(0, p - 0.35) / 0.65; unit.scale = 1 - 0.12 * p; });   // topple, then fade
   unit.dead = true;
   if (unit.def.explodes) await explode(unit);
   if (unit.def.deathFire) {                                                        // Magma Golems crack open in a burst of flame
@@ -996,7 +1008,7 @@ const ULTIMATES = {
         const spot = nearestFreeCell(ally, ally);
         if (!spot) continue;
         placeUnit(ally, spot);
-        Object.assign(ally, { dead: false, alpha: 1, scale: 1, hp: Math.max(1, Math.round(ally.maxHp * 0.4)), poison: null, status: {}, rootedTurns: 0, offsetX: 0, offsetY: 0 });
+        Object.assign(ally, { dead: false, alpha: 1, scale: 1, fall: 0, hurt: 0, action: null, swing: 0, hp: Math.max(1, Math.round(ally.maxHp * 0.4)), poison: null, status: {}, rootedTurns: 0, offsetX: 0, offsetY: 0 });
         const body = bodyOf(ally);
         Fx.burst(body.x, body.y, { count: 40, color: '#fff2b0', speed: 120, life: 0.9, size: 3.5, gravity: -80 });
         Fx.floatText(body.x, body.y - 50, 'RISES!', '#fff2b0', true);

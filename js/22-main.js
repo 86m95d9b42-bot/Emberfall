@@ -92,7 +92,10 @@ function drawFrame(now) {
   watchdogs(performance.now());
 
   Fx.update(performance.now(), dt);
-  if (battle) for (const unit of battle.units) unit.flash = Math.max(0, unit.flash - dt * 4);
+  if (battle) {
+    const fade = dt / Math.max(0.02, Settings.timeScale());                  // a flinch keeps pace with the speed setting
+    for (const unit of battle.units) { unit.flash = Math.max(0, unit.flash - dt * 4); unit.hurt = Math.max(0, (unit.hurt || 0) - fade * 2.6); }
+  }
 
   ctx.setTransform(CONFIG.pixelRatio, 0, 0, CONFIG.pixelRatio, 0, 0);
   if (screen === 'menu') drawMenu(now);

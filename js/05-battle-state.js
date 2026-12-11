@@ -35,6 +35,9 @@ function createUnit(type, cell) {
     // presentation only
     x: pos.x, y: pos.y, offsetX: 0, offsetY: 0, hop: 0, alpha: 1, scale: 1, flash: 0,
     facing: def.team === 'hero' ? 1 : -1, walking: false, swing: 0, talentCooldown: 0, ultimateUsed: false,
+    // what the figure is doing: 'strike' | 'recover' | 'shoot' | 'cast' (null with swing held also means casting);
+    // draw: a bow drawn or a spell gathered, 0..1; hurt: a flinch fading 1 → 0, knocked toward hurtDir; fall: dying, 0..1
+    action: null, draw: 0, hurt: 0, hurtDir: 0, fall: 0,
   };
 }
 
