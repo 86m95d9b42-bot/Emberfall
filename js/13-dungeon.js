@@ -843,20 +843,19 @@ const freeCell = (x, y) => inMap(x, y) && !isSolid(x, y)
   && !dungeon.entities.some(e => e.x === x && e.y === y && (e.kind === 'enemies' || BLOCKING.includes(e.kind)));
 
 /**
- * Arrive on a floor: at its start, or at `at` ({ x, y, dir }), the spot where a Scroll of Recall was read.
- * Only depth 1 has a ladder home; deeper floors are left with a Scroll of Recall.
+ * Arrive on a floor: at its start, or at `at` ({ x, y, dir }), the spot where a Scroll of Recall was read
+ * (or, with `climbed`, the stairs down the party just came back up).
+ * Every floor has a ladder at its start: on depth 1 it leads home, deeper it climbs to the floor above.
  */
-function enterFloor(depth, at = null) {
+function enterFloor(depth, at = null, climbed = false) {
   dungeon = floorFor(depth);
   dungeon.overlay = null;
   for (const e of dungeon.entities) { e.rx = e.x; e.ry = e.y; }
   const back = !!dungeon.visited || dungeon.entities.some(e => e.kind === 'exit');   // a kept floor the party has been on before
   dungeon.visited = true;
-  if (depth === 1) {
+  {
     const { x, y } = dungeon.start;
-    if (!dungeon.entities.some(e => e.kind === 'exit')) dungeon.entities.unshift({ kind: 'exit', x, y, rx: x, ry: y });   // the ladder home
-  } else {
-    dungeon.entities = dungeon.entities.filter(e => e.kind !== 'exit');      // older saves put a ladder on every floor
+    if (!dungeon.entities.some(e => e.kind === 'exit')) dungeon.entities.unshift({ kind: 'exit', x, y, rx: x, ry: y });   // the ladder home / up
   }
   const recalled = !!at && freeCell(at.x, at.y);
   const { x, y } = recalled ? at : dungeon.start;
@@ -871,8 +870,9 @@ function enterFloor(depth, at = null) {
   const theme = themeById(dungeon.theme);
   const first = depth === 1 || themeFor(depth - 1).id !== theme.id;
   const hunt = huntHere(depth), huntNote = hunt ? ` ${hunt.name} lurks somewhere on this floor.` : '';
-  if (recalled) showMessage(`Depth ${depth}. The party steps out where the scroll was read.${huntNote}`, hunt ? 5200 : 3800);
-  else if (back) showMessage(`Depth ${depth}, just as the party left it.${depth === 1 ? ' The ladder home is here.' : ''}${huntNote}`, hunt ? 5200 : 3800);
+  if (recalled && climbed) showMessage(`The party climbs back up to depth ${depth}, at the foot of the stairs down.${huntNote}`, hunt ? 5200 : 3800);
+  else if (recalled) showMessage(`Depth ${depth}. The party steps out where the scroll was read.${huntNote}`, hunt ? 5200 : 3800);
+  else if (back) showMessage(`Depth ${depth}, just as the party left it. ${depth === 1 ? 'The ladder home is here.' : `The ladder up to depth ${depth - 1} is here.`}${huntNote}`, hunt ? 5200 : 3800);
   else showMessage((depth === 1 ? 'The party enters the dungeon. Find the stairs down.'
     : isFinalDepth(depth) ? `Depth ${depth}, the bottom of the dungeon. The Ember King waits in his throne room.`
     : first ? `Depth ${depth}: ${theme.name}.` : `Depth ${depth}.`) + huntNote,
@@ -1112,7 +1112,7 @@ function finishStep() {
       enterFloor(dungeon.depth + 1);
       return null;
     } else if (e.kind === 'exit') {
-      notes.push('The ladder home. Press T to climb back to Emberfall.');
+      notes.push(dungeon.depth === 1 ? 'The ladder home. Press T to climb back to Emberfall.' : `A ladder up to depth ${dungeon.depth - 1}. Press T to climb.`);
     }
   }
   const seen = searchAround();
@@ -1374,16 +1374,26 @@ function rescueParty() {
 
 const onLadder = () => dungeon.entities.some(e => e.kind === 'exit' && e.x === explorer.x && e.y === explorer.y);
 
-/** Climb the ladder if standing on it, otherwise read a Scroll of Recall. */
+/** Climb up a floor: arrive on the floor above at its stairs down (or its start, if the stairs are blocked). */
+function climbUp() {
+  tidyFloor();
+  const above = floorFor(dungeon.depth - 1);
+  const stairs = above.entities.find(e => e.kind === 'stairs');
+  Sound.play('stairs');
+  enterFloor(above.depth, stairs ? { x: stairs.x, y: stairs.y } : null, true);
+}
+
+/** Climb the ladder if standing on it (home from depth 1, up a floor deeper), otherwise read a Scroll of Recall. */
 function leaveDungeon() {
   if (screen !== 'explore' || explorer.transition) return;
-  if (onLadder()) returnToTown('The party climbs back into the evening air of Emberfall.');
+  if (onLadder() && dungeon.depth > 1) climbUp();
+  else if (onLadder()) returnToTown('The party climbs back into the evening air of Emberfall.');
   else if (party.items.recall > 0) {
     party.items.recall--;
     party.recallPoint = { depth: dungeon.depth, x: explorer.x, y: explorer.y, dir: explorer.dir };   // the gate can send the party back here
     returnToTown('The scroll flares, and the party stands in the town square. The gate can return you to where you read it.');
   } else showMessage(dungeon.depth === 1 ? 'No Scroll of Recall. Walk back to the ladder where you arrived.'
-    : 'No Scroll of Recall, and no ladder this deep. Press on, or find a merchant who sells scrolls.');
+    : 'No Scroll of Recall. Walk back to the ladder where you arrived to climb up a floor.');
 }
 
 /** Mark cells within a few steps that are in line of sight. */

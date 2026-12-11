@@ -182,7 +182,7 @@ test('Kept floors stay as the party left them, through a save, and are made anew
   if (door) { dungeon.grid[door.y][door.x] = MAP.FLOOR; door.open = 0.86; }
   returnToTown('back');
   enterFloor(3);
-  assert(dungeon === three && !dungeon.entities.some(e => e.kind === 'exit'), 'not the same floor, or a ladder below depth 1');
+  assert(dungeon === three && dungeon.entities.filter(e => e.kind === 'exit').length === 1, 'not the same floor, or not exactly one ladder up');
   assert(dungeon.entities.filter(e => e.kind === 'enemies' && !e.boss).length === foes.length - 1, 'a beaten group came back');
   const saved = packParty(party), back = restoreParty(JSON.parse(JSON.stringify(saved)));
   const f = back.floors[3];
@@ -190,7 +190,7 @@ test('Kept floors stay as the party left them, through a save, and are made anew
   assert(f.grid.every((row, y) => row.every((v, x) => v === three.grid[y][x])) && f.explored.every((v, i) => v === three.explored[i]), 'map changed on save');
   assert(f.entities.length === three.entities.length && f.doors.size === three.doors.size && f.doors instanceof Map && f.keys instanceof Set, 'contents changed on save');
   party = back; enterFloor(3);
-  assert(!dungeon.entities.some(e => e.kind === 'exit'), 'restored deep floor got a ladder');
+  assert(dungeon.entities.filter(e => e.kind === 'exit').length === 1, 'restored deep floor should have exactly one ladder up');
   enterFloor(1); enterFloor(1);
   assert(dungeon.entities.filter(e => e.kind === 'exit').length === 1, 'depth 1 should have exactly one ladder');
   returnToTown('back'); ascend();
@@ -204,7 +204,7 @@ test('A Scroll of Recall marks the spot; the gate returns the party there once',
   Settings.data.keepFloors = true;
   party = createParty(); generateAllFloors();
   enterFloor(3);
-  assert(!onLadder() && !dungeon.entities.some(e => e.kind === 'exit'), 'depth 3 has a ladder');
+  assert(onLadder(), 'depth 3 should have a ladder up where the party arrives');
   const spot = dungeon.grid.flatMap((row, y) => row.map((v, x) => ({ x, y }))).find(c => (c.x !== explorer.x || c.y !== explorer.y) && freeCell(c.x, c.y));
   explorer.x = spot.x; explorer.y = spot.y; explorer.dir = 2;
   const scrolls = party.items.recall;
@@ -217,9 +217,26 @@ test('A Scroll of Recall marks the spot; the gate returns the party there once',
   assert(dungeon.depth === 3 && explorer.x === spot.x && explorer.y === spot.y && explorer.dir === 2, 'not back at the spot');
   assert(party.recallPoint === null, 'spot not used up');
   party.items.recall = 0; leaveDungeon();
-  assert(screen === 'explore', 'left depth 3 without a scroll or ladder');
+  assert(screen === 'explore' && dungeon.depth === 3, 'left depth 3 without a scroll or ladder');
   returnToTown('back'); enterDungeon('recall');
   assert(dungeon.depth === 1 && onLadder(), 'without a spot the gate should give depth 1, at the ladder');
+`);
+
+test('The ladder on a deep floor climbs to the floor above, onto its stairs down', `
+  Settings.data.keepFloors = true;
+  party = createParty(); generateAllFloors();
+  enterFloor(2);
+  const stairs = dungeon.entities.find(e => e.kind === 'stairs');
+  removeEntity(dungeon.entities.find(e => e.kind === 'enemies' && e.boss));
+  enterFloor(3);
+  party.items.recall = 0;
+  assert(onLadder(), 'no ladder where the party arrived on depth 3');
+  leaveDungeon();
+  assert(screen === 'explore' && dungeon.depth === 2 && explorer.x === stairs.x && explorer.y === stairs.y, 'did not climb to the stairs on depth 2');
+  explorer.x = dungeon.start.x; explorer.y = dungeon.start.y; leaveDungeon();
+  assert(dungeon.depth === 1, 'did not climb to depth 1');
+  explorer.x = dungeon.start.x; explorer.y = dungeon.start.y; leaveDungeon();
+  assert(screen === 'town' && party.items.recall === 0, 'the depth 1 ladder should still lead home');
 `);
 
 test('Bounties never ask for a depth below the bottom', `

@@ -31,7 +31,7 @@ const KEEPER_LINES = {
   emporium: ['Trinkets that hum, potions that glow. Look, but mind the cat.', 'A ring for the brave, a scroll for the wise.', 'Everything here is very slightly enchanted.'],
   forge: ['Steel\'s honest. Unlike goblins.', 'A sharper edge, a longer life. Simple sums.', 'Bring me your old blade; I\'ll give you something for it.'],
   armory: ['A good coat of mail is cheaper than a funeral.', 'I\'ll fit anyone, but your mage won\'t move in plate.', 'Trade in the old kit, I\'ll knock it off the price.'],
-  gate: ['The gate\'s open. Coming back is your business.', 'Keep the torches lit and your blades sharp.', 'Every floor has a ladder home at the top. Remember where it is.'],
+  gate: ['The gate\'s open. Coming back is your business.', 'Keep the torches lit and your blades sharp.', 'Every floor has a ladder up where you arrive. Remember where it is.'],
 };
 
 const RUMOURS = [
@@ -40,7 +40,7 @@ const RUMOURS = [
   'Goblin packs smell you coming. Keep moving or they\'ll catch you in a corridor.',
   'Strike from the opposite side of an ally and you flank: Rogues do double damage.',
   'Fire lingers on the ground. Don\'t let your Mage roast your Fighter.',
-  'There\'s a ladder home at the start of every floor.',
+  'There\'s a ladder up at the start of every floor.',
   'A Scroll of Recall pulls you out of the dungeon from anywhere.',
   'The deeper you go, the meaner they get, and the richer.',
   'Healing fountains run dry after one drink. Use them wisely.',

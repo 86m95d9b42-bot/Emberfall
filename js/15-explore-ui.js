@@ -173,7 +173,7 @@ function drawExplorePanel(now) {
   roundRectPath(ctx, home.x, home.y, home.w, home.h, 6);
   ctx.fillStyle = hover ? '#3a2f52' : '#1f1a2e'; ctx.fill();
   ctx.strokeStyle = onLadder() ? COLOR.gold : canLeave ? '#5b4f7c' : '#2b2538'; ctx.lineWidth = 1.5; ctx.stroke();
-  drawText(onLadder() ? 'Climb to town (T)' : `Recall scroll ×${party.items.recall} (T)`, home.x + home.w / 2, home.y + 15,
+  drawText(onLadder() ? (dungeon.depth > 1 ? `Climb to depth ${dungeon.depth - 1} (T)` : 'Climb to town (T)') : `Recall scroll ×${party.items.recall} (T)`, home.x + home.w / 2, home.y + 15,
     { size: 11, color: canLeave ? '#fff' : COLOR.faint, align: 'center', weight: 700 });
 
   for (const b of exploreButtons()) {
@@ -511,7 +511,7 @@ function drawFullMap(now) {
     ['door', 'Wooden door'], ['locked', 'Locked door'], ['key', 'Key'], ['gate', 'Iron gate'],
     ['lever', 'Lever (raises a gate)'], ['pillar', 'Pillar'], ['secret', 'Cracked wall'], ['stairs', 'Stairs down'],
     ['boss', 'Floor boss'], ['elite', 'Bounty monster'], ['enemies', 'Monsters'], ['chest', 'Treasure chest'], ['fountain', 'Healing fountain'],
-    ['shrine', 'Shrine'], ['merchant', 'Merchant'], ['trap', 'Spotted trap'], ['exit', 'Ladder home'],
+    ['shrine', 'Shrine'], ['merchant', 'Merchant'], ['trap', 'Spotted trap'], ['exit', dungeon && dungeon.depth > 1 ? 'Ladder up' : 'Ladder home'],
   ];
   legend.forEach(([kind, name], i) => {
     const lx = px + (i % 2) * (pw / 2), ly = y + Math.floor(i / 2) * 25 + 16;

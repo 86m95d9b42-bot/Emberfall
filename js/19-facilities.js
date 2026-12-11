@@ -571,7 +571,7 @@ const FACILITY_VIEWS = {
         onClick: () => enterDungeon('recall'),
       });
     }
-    drawText('Depth 1 has a ladder home. Deeper down, only a Scroll of Recall brings you back,', SHOP.contentX, 486, { size: 12, color: COLOR.faint, weight: 500 });
+    drawText('Every floor has a ladder up where you arrive. A Scroll of Recall brings you straight home,', SHOP.contentX, 486, { size: 12, color: COLOR.faint, weight: 500 });
     drawText('and the gate can then return you to the spot where you read it.', SHOP.contentX, 503, { size: 12, color: COLOR.faint, weight: 500 });
   },
 };

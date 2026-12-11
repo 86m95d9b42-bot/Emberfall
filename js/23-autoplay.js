@@ -832,8 +832,8 @@ const Auto = {
     const health = simPartyHealth(), potions = party.items.potion + party.items.greater;
     const ents = this.known().filter(e => !this.skip.has(e));
     const fountain = ents.find(e => e.kind === 'fountain');
-    const exit = dungeon.entities.find(e => e.kind === 'exit');     // the ladder home (depth 1 only)
-    const canLeave = !!exit || party.items.recall > 0;               // deeper down, no scroll means pressing on
+    const exit = dungeon.entities.find(e => e.kind === 'exit');     // the ladder at the start: home on depth 1, up a floor deeper
+    const canLeave = !!exit || party.items.recall > 0;
     if (this.leaving && exit) return { stages: [{ list: [exit], why: 'Heading home to rest' }] };
     const stages = [];
     if (health < 0.55 && fountain) stages.push({ list: [fountain], why: 'Hurt: making for the healing fountain' });
@@ -863,7 +863,7 @@ const Auto = {
     this.leaving = true;
     if (onLadder()) { leaveDungeon(); return true; }
     if (party.items.recall > 0) { leaveDungeon(); return true; }
-    if (!dungeon.entities.some(e => e.kind === 'exit')) this.leaving = false;   // no ladder this deep: press on
+    if (!dungeon.entities.some(e => e.kind === 'exit')) this.leaving = false;   // no ladder (should not happen): press on
     return false;                                           // no scroll: walk back to the ladder
   },
 
