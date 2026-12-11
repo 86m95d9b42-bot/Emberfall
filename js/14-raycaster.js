@@ -971,26 +971,58 @@ function decoratedTexture(textures, cell, decor, frame, bare = false) {
   return (cache[key] = { tex, glow: shines ? glow : null });
 }
 
-/** A sprite pre-rendered at nine brightness levels, so distant things fade into the dark. */
-function makeSprite(width, height, paint, minLevel = 0) {
-  const base = document.createElement('canvas');
-  base.width = width; base.height = height;
-  paint(base.getContext('2d'), width, height);
+/**
+ * A sprite pre-rendered at nine brightness levels, so distant things fade into the dark.
+ * opts.res paints it at a finer resolution (its size in the world stays width × height); opts.glow paints
+ * what gives off its own light (magic, water's shine, a lock's runes) over each level, only a little dimmed.
+ */
+function makeSprite(width, height, paint, minLevel = 0, opts = {}) {
+  const res = opts.res || 1, pw = Math.round(width * res), ph = Math.round(height * res);
+  const layer = draw => {
+    const c = document.createElement('canvas');
+    c.width = pw; c.height = ph;
+    const g = c.getContext('2d'); g.scale(res, res); draw(g, width, height);
+    return c;
+  };
+  const base = layer(paint), glow = opts.glow ? layer(opts.glow) : null;
   const levels = [];
   for (let k = 0; k <= 8; k++) {
     const c = document.createElement('canvas');
-    c.width = width; c.height = height;
+    c.width = pw; c.height = ph;
     const g = c.getContext('2d');
     g.drawImage(base, 0, 0);
     const brightness = Math.max(k, minLevel) / 8;
     if (brightness < 1) {
       g.globalCompositeOperation = 'source-atop';
       g.fillStyle = `rgba(8,5,12,${1 - brightness})`;
-      g.fillRect(0, 0, width, height);
+      g.fillRect(0, 0, pw, ph);
+      g.globalCompositeOperation = 'source-over';
     }
+    if (glow) { g.globalAlpha = 0.55 + 0.45 * brightness; g.drawImage(glow, 0, 0); g.globalAlpha = 1; }
     levels.push(c);
   }
   return { levels, aspect: width / height, height: height / SPRITE_PX_PER_CELL };
+}
+
+/** An animated sprite: `frames` sprites painted by paint(g, w, h, frame / frames), shown `ms` apiece. */
+function makeAnimSprite(frames, ms, width, height, paint, minLevel = 0, glow = null, res = 1) {
+  const anim = [];
+  for (let f = 0; f < frames; f++) {
+    anim.push(makeSprite(width, height, (g, w, h) => paint(g, w, h, f / frames), minLevel,
+      { res, glow: glow && ((g, w, h) => glow(g, w, h, f / frames)) }));
+  }
+  return { anim, ms, aspect: width / height, height: height / SPRITE_PX_PER_CELL };
+}
+
+/** The frame of a sprite to show now; each thing on the map runs a little out of step with the others. */
+const spriteFrame = (sprite, now, entity) => (sprite.anim
+  ? sprite.anim[Math.floor(now / sprite.ms + (entity.x || 0) * 3.1 + (entity.y || 0) * 1.7) % sprite.anim.length]
+  : sprite);
+
+/** A small seeded random source, so painted grain and stones come out the same every time. */
+function seededRandom(seed) {
+  let s = seed >>> 0 || 1;
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
 
 /** How far (in cells) the front and back ranks of a group stand from the middle of their tile. */
@@ -1031,27 +1063,385 @@ function softGlow(g, x, y, radius, color) {
   g.fillStyle = grad; g.beginPath(); g.arc(x, y, radius, 0, TAU); g.fill();
 }
 
-function paintChest(g, w, h) {
-  softGlow(g, w / 2, h - 30, 34, 'rgba(255,210,90,.35)');
-  roundRectPath(g, 12, 28, w - 24, h - 32, 4); g.fillStyle = '#7a4a22'; g.fill();
-  g.strokeStyle = '#3a200c'; g.lineWidth = 2; g.stroke();
-  g.fillStyle = '#8f5a2a'; g.beginPath(); g.moveTo(12, 30); g.quadraticCurveTo(w / 2, 4, w - 12, 30); g.closePath(); g.fill(); g.stroke();
-  g.fillStyle = '#e0b33c';
-  g.fillRect(24, 14, 6, h - 18); g.fillRect(w - 30, 14, 6, h - 18); g.fillRect(12, 28, w - 24, 4);
-  g.fillRect(w / 2 - 5, 30, 10, 12);
-  g.fillStyle = '#3a200c'; g.fillRect(w / 2 - 1.5, 34, 3, 5);
+/* ---- Treasure chests ----
+ * Three kinds, so what is inside shows from across the room:
+ *   plain  oak planks and black iron bands, a warm gleam of gold at the lid seam
+ *   magic  dark ebony bound in blued steel, runes along the straps and a lock that glows
+ *   vault  red lacquer under gilded bands and corners, a ruby in the lock, coins spilling from the lid
+ * Seen from a little above: a barrel lid over a box, its right end showing, standing on its own shadow.
+ */
+const CHEST_FRAMES = 8;
+const CHEST_STYLE = {
+  plain: { wood: '#8a5428', dark: '#4a2a12', band: '#3c3a40', bandLit: '#7a7884', rivet: '#a8a4b0', plate: '#4a4850', light: [255, 200, 90], seed: 11 },
+  magic: { wood: '#3e2a3a', dark: '#1c1220', band: '#4a5a78', bandLit: '#9ab0d8', rivet: '#cfe0ff', plate: '#3a4866', light: [110, 190, 255], seed: 23 },
+  vault: { wood: '#8a1e1e', dark: '#3a0a0c', band: '#b8862a', bandLit: '#ffe08a', rivet: '#fff2b0', plate: '#c8962e', light: [255, 215, 110], seed: 37 },
+};
+const CHEST = { l: 12, r: 84, depth: 9, lift: 6, bodyTop: 40, bottom: 70, lidTop: 18 };   // the box's front face, the end's depth
+
+function chestSprite(kind) {
+  return makeAnimSprite(CHEST_FRAMES, 120, 100, 78, (g, w, h, f) => paintChest(g, w, h, kind, f), 2,
+    (g, w, h, f) => paintChestGlow(g, w, h, kind, f), 2);
 }
 
-function paintFountain(g, w, h) {
-  softGlow(g, w / 2, h * 0.45, 60, 'rgba(90,180,255,.35)');
-  g.fillStyle = '#5d5668'; g.beginPath(); g.ellipse(w / 2, h - 18, 52, 14, 0, 0, TAU); g.fill();
-  g.fillStyle = '#4a4455'; g.fillRect(w / 2 - 52, h - 30, 104, 12);
-  g.fillStyle = '#6c6578'; g.beginPath(); g.ellipse(w / 2, h - 30, 52, 14, 0, 0, TAU); g.fill();
-  g.fillStyle = '#3aa0e8'; g.beginPath(); g.ellipse(w / 2, h - 30, 44, 10, 0, 0, TAU); g.fill();
-  g.fillStyle = '#5d5668'; g.fillRect(w / 2 - 6, h - 72, 12, 42);
-  g.fillStyle = '#6c6578'; g.beginPath(); g.ellipse(w / 2, h - 72, 20, 6, 0, 0, TAU); g.fill();
-  g.strokeStyle = 'rgba(150,215,255,.85)'; g.lineWidth = 3;
-  for (const s of [-1, 1]) { g.beginPath(); g.moveTo(w / 2, h - 80); g.quadraticCurveTo(w / 2 + s * 30, h - 100, w / 2 + s * 36, h - 34); g.stroke(); }
+/** Wood planks across a face (x0..x1, y0..y1): a grain gradient, plank joints, grain lines and a knot or two. */
+function paintPlanks(g, x0, y0, x1, y1, s, rnd, planks) {
+  const grad = g.createLinearGradient(x0, y0, x0, y1);
+  grad.addColorStop(0, lightHex(s.wood, 0.12)); grad.addColorStop(0.5, s.wood); grad.addColorStop(1, shadeHex(s.wood, 0.62));
+  g.fillStyle = grad; g.fillRect(x0, y0, x1 - x0, y1 - y0);
+  const ph = (y1 - y0) / planks;
+  for (let i = 0; i < planks; i++) {
+    const py = y0 + i * ph;
+    g.fillStyle = 'rgba(255,255,255,.07)'; g.fillRect(x0, py + 0.6, x1 - x0, 1);              // each plank's lit top edge
+    if (i) limb(g, x0, py, x1, py, 1.1, shadeHex(s.dark, 0.9));
+    g.strokeStyle = `rgba(0,0,0,.18)`; g.lineWidth = 0.5;                                      // grain
+    for (let k = 0; k < 3; k++) {
+      const gy = py + ph * (0.25 + k * 0.25) + (rnd() - 0.5), wob = rnd() * 2 - 1;
+      g.beginPath(); g.moveTo(x0, gy);
+      g.bezierCurveTo(x0 + (x1 - x0) * 0.3, gy + wob, x0 + (x1 - x0) * 0.6, gy - wob, x1, gy + wob * 0.5); g.stroke();
+    }
+    if (rnd() < 0.6) {                                                                         // a knot
+      const kx = x0 + 8 + rnd() * (x1 - x0 - 16), ky = py + ph * 0.5;
+      g.fillStyle = shadeHex(s.wood, 0.5); g.beginPath(); g.ellipse(kx, ky, 2.2, 1.2, 0, 0, TAU); g.fill();
+      g.strokeStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(kx, ky, 3.6, 1.9, 0, 0, TAU); g.stroke();
+    }
+  }
+}
+
+/** A metal strap from (x, y0) to (x, y1), width bw, with a lit edge and rivets. */
+function paintBand(g, x, y0, y1, bw, s, rivets = true) {
+  const grad = g.createLinearGradient(x, 0, x + bw, 0);
+  grad.addColorStop(0, s.bandLit); grad.addColorStop(0.35, s.band); grad.addColorStop(1, shadeHex(s.band, 0.55));
+  g.fillStyle = grad; g.fillRect(x, y0, bw, y1 - y0);
+  g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 0.8; g.strokeRect(x, y0, bw, y1 - y0);
+  if (!rivets) return;
+  for (let y = y0 + 3.5; y < y1 - 2; y += 7) {
+    ball(g, x + bw / 2 + 0.4, y + 0.4, 1.2, 'rgba(0,0,0,.45)'); ball(g, x + bw / 2, y, 1.1, s.rivet);
+    ball(g, x + bw / 2 - 0.35, y - 0.35, 0.4, '#fff');
+  }
+}
+
+function paintChest(g, w, h, kind, f) {
+  const s = CHEST_STYLE[kind], rnd = seededRandom(s.seed), C = CHEST, d = C.depth, lf = C.lift;
+  // Shadow on the floor, darkest right under the box.
+  const sh = g.createRadialGradient(w / 2, C.bottom + 2, 4, w / 2, C.bottom + 2, 50);
+  sh.addColorStop(0, 'rgba(0,0,0,.6)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = sh; g.beginPath(); g.ellipse(w / 2 + 3, C.bottom + 2, 48, 7, 0, 0, TAU); g.fill();
+
+  // The vault chest sits in a little drift of spilt gold.
+  if (kind === 'vault') {
+    const cr = seededRandom(91);
+    for (let i = 0; i < 22; i++) {
+      const cx = 8 + cr() * 84, cy = C.bottom - 1 + cr() * 6, tilt = cr();
+      g.fillStyle = '#7a5410'; g.beginPath(); g.ellipse(cx + 0.5, cy + 0.5, 3, 1.2 + tilt, 0, 0, TAU); g.fill();
+      g.fillStyle = '#e8b83a'; g.beginPath(); g.ellipse(cx, cy, 3, 1.2 + tilt, 0, 0, TAU); g.fill();
+      g.fillStyle = '#fff0a0'; g.beginPath(); g.ellipse(cx - 0.8, cy - 0.3, 1.2, 0.4, 0, 0, TAU); g.fill();
+    }
+  }
+
+  // The box's right end, receding.
+  polygon(g, [[C.r, C.bodyTop], [C.r + d, C.bodyTop - lf], [C.r + d, C.bottom - lf], [C.r, C.bottom]], shadeHex(s.wood, 0.45), 'rgba(0,0,0,.6)', 1);
+  for (let i = 1; i < 3; i++) { const y = C.bodyTop + (C.bottom - C.bodyTop) * i / 3; limb(g, C.r, y, C.r + d, y - lf, 0.8, shadeHex(s.dark, 0.8)); }
+  polygon(g, [[C.r, C.bodyTop], [C.r + 3, C.bodyTop - 2], [C.r + 3, C.bottom - 2], [C.r, C.bottom]], shadeHex(s.band, 0.6));   // corner bracket
+  ball(g, C.r + d * 0.55, (C.bodyTop + C.bottom) / 2 - lf * 0.55, 2.6, 'rgba(0,0,0,.5)');                                       // a handle ring
+  g.strokeStyle = s.bandLit; g.lineWidth = 1.2; g.beginPath(); g.ellipse(C.r + d * 0.55, (C.bodyTop + C.bottom) / 2 - lf * 0.55 + 2, 1.6, 3, 0, 0, TAU); g.stroke();
+
+  // The lid's end: an arch.
+  const archMid = C.r + d / 2;
+  g.beginPath(); g.moveTo(C.r, C.bodyTop); g.lineTo(C.r, C.lidTop + 6);
+  g.quadraticCurveTo(C.r + 1, C.lidTop - 2, archMid, C.lidTop - lf / 2 - 2);
+  g.quadraticCurveTo(C.r + d, C.lidTop - lf, C.r + d, C.lidTop + 6 - lf); g.lineTo(C.r + d, C.bodyTop - lf); g.closePath();
+  g.fillStyle = shadeHex(s.wood, 0.55); g.fill(); g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 1; g.stroke();
+
+  // Front of the box.
+  paintPlanks(g, C.l, C.bodyTop, C.r, C.bottom, s, rnd, 3);
+  // Front of the lid: rounded like a barrel, lit along its crown.
+  g.save();
+  g.beginPath(); g.moveTo(C.l, C.bodyTop); g.lineTo(C.l, C.lidTop + 6); g.quadraticCurveTo(C.l, C.lidTop, C.l + 6, C.lidTop);
+  g.lineTo(C.r - 6, C.lidTop); g.quadraticCurveTo(C.r, C.lidTop, C.r, C.lidTop + 6); g.lineTo(C.r, C.bodyTop); g.closePath();
+  g.clip();
+  paintPlanks(g, C.l, C.lidTop, C.r, C.bodyTop, s, rnd, 2);
+  const crown = g.createLinearGradient(0, C.lidTop, 0, C.bodyTop);
+  crown.addColorStop(0, 'rgba(255,255,255,.28)'); crown.addColorStop(0.3, 'rgba(255,255,255,.05)'); crown.addColorStop(1, 'rgba(0,0,0,.3)');
+  g.fillStyle = crown; g.fillRect(C.l, C.lidTop, C.r - C.l, C.bodyTop - C.lidTop);
+  g.restore();
+  // The top of the lid, seen from above, leaning back to the right.
+  polygon(g, [[C.l + 4, C.lidTop], [C.r - 4, C.lidTop], [C.r + d - 4, C.lidTop - lf], [C.l + d + 2, C.lidTop - lf]], lightHex(s.wood, 0.18), 'rgba(0,0,0,.5)', 0.8);
+  limb(g, C.l + 10, C.lidTop - 1.5, C.r - 4, C.lidTop - 1.5, 0.6, 'rgba(255,255,255,.3)');
+  g.strokeStyle = 'rgba(0,0,0,.65)'; g.lineWidth = 1.2; g.strokeRect(C.l, C.lidTop + 1, C.r - C.l, C.bottom - C.lidTop - 1);
+
+  // The seam under the lid, a dark gap; light (or coins) shows through it.
+  g.fillStyle = '#120806'; g.fillRect(C.l, C.bodyTop - 1.2, C.r - C.l, 2.6);
+  if (kind === 'vault') for (const [cx, tilt] of [[30, -0.3], [36, 0.2], [61, 0.25], [66, -0.2], [70, 0.1]]) {     // coins wedged in the seam
+    g.save(); g.translate(cx, C.bodyTop + 0.5); g.rotate(tilt);
+    g.fillStyle = '#e8b83a'; g.beginPath(); g.ellipse(0, 0, 3, 1.6, 0, 0, TAU); g.fill(); g.strokeStyle = '#7a5410'; g.lineWidth = 0.5; g.stroke();
+    g.restore();
+  }
+
+  // Straps over lid and box, corner brackets, a trim along the bottom.
+  const bw = kind === 'vault' ? 6 : 5;
+  for (const x of [C.l + 10, C.r - 10 - bw]) paintBand(g, x, C.lidTop - 0.5, C.bottom, bw, s);
+  for (const x of [C.l, C.r - 7]) {
+    polygon(g, [[x, C.bottom], [x, C.bottom - 8], [x + 7, C.bottom]], s.band, 'rgba(0,0,0,.5)', 0.7);
+    polygon(g, [[x, C.lidTop + 7], [x, C.lidTop + 1], [x + 7, C.lidTop + 1]], s.band, 'rgba(0,0,0,.5)', 0.7);
+  }
+  g.fillStyle = shadeHex(s.band, 0.8); g.fillRect(C.l, C.bottom - 3, C.r - C.l, 3);
+  limb(g, C.l, C.bottom - 2.6, C.r, C.bottom - 2.6, 0.6, s.bandLit);
+  if (kind === 'vault') {                                                                  // gilt medallions on the panels, each set with a sapphire
+    for (const cx of [C.l + 19, C.r - 19]) {
+      const cy = C.bodyTop + 15;
+      polygon(g, [[cx, cy - 8], [cx + 6, cy], [cx, cy + 8], [cx - 6, cy]], 'rgba(90,10,14,.6)', '#e0b048', 1.4);
+      polygon(g, [[cx, cy - 5], [cx + 3.6, cy], [cx, cy + 5], [cx - 3.6, cy]], 'rgba(0,0,0,0)', 'rgba(255,225,140,.7)', 0.6);
+      for (const [dx, dy] of [[0, -8], [6, 0], [0, 8], [-6, 0]]) ball(g, cx + dx, cy + dy, 1, '#ffe08a');
+      ball(g, cx, cy, 1.8, '#1a3a9a'); ball(g, cx - 0.5, cy - 0.5, 0.6, '#b0d0ff');
+    }
+  }
+
+  // The lock: a plate over the seam, a hasp from the lid, a keyhole.
+  const lx = (C.l + C.r) / 2, ly = C.bodyTop;
+  g.beginPath(); g.moveTo(lx - 8, ly - 6); g.lineTo(lx + 8, ly - 6); g.lineTo(lx + 8, ly + 8); g.quadraticCurveTo(lx, ly + 15, lx - 8, ly + 8); g.closePath();
+  const pg = g.createLinearGradient(lx - 8, ly - 6, lx + 8, ly + 14);
+  pg.addColorStop(0, lightHex(s.plate, 0.35)); pg.addColorStop(0.5, s.plate); pg.addColorStop(1, shadeHex(s.plate, 0.5));
+  g.fillStyle = pg; g.fill(); g.strokeStyle = 'rgba(0,0,0,.7)'; g.lineWidth = 1; g.stroke();
+  for (const [x, y] of [[lx - 6, ly - 4], [lx + 6, ly - 4], [lx - 6, ly + 6], [lx + 6, ly + 6]]) ball(g, x, y, 0.9, s.rivet);
+  roundRectPath(g, lx - 3.5, ly - 12, 7, 9, 2); g.fillStyle = shadeHex(s.plate, 0.85); g.fill(); g.stroke();   // the hasp
+  if (kind === 'vault') { ball(g, lx, ly + 1, 3, '#7a0a14'); ball(g, lx, ly + 1, 2.4, '#e0283c'); ball(g, lx - 0.8, ly + 0.2, 0.8, '#ffd0d8'); }
+  else if (kind === 'plain') {
+    ball(g, lx, ly + 2, 1.8, '#0a0606'); polygon(g, [[lx - 1, ly + 2.5], [lx + 1, ly + 2.5], [lx + 1.5, ly + 7], [lx - 1.5, ly + 7]], '#0a0606');
+  }
+  // The top edge of the plate catches the light.
+  limb(g, lx - 7, ly - 5.5, lx + 7, ly - 5.5, 0.6, 'rgba(255,255,255,.45)');
+}
+
+/** What glows on a chest: light leaking from the lid, runes and the lock, and a glint that runs along the metal. */
+function paintChestGlow(g, w, h, kind, f) {
+  const s = CHEST_STYLE[kind], C = CHEST, [r, gr, b] = s.light, pulse = 0.5 + 0.5 * Math.sin(f * TAU);
+  // Light spilling from the seam, breathing slowly.
+  const seam = g.createLinearGradient(0, C.bodyTop - 8, 0, C.bodyTop + 6);
+  const a = kind === 'plain' ? 0.35 + 0.15 * pulse : 0.5 + 0.25 * pulse;
+  seam.addColorStop(0, `rgba(${r},${gr},${b},0)`); seam.addColorStop(0.55, `rgba(${r},${gr},${b},${a})`); seam.addColorStop(1, `rgba(${r},${gr},${b},0)`);
+  g.fillStyle = seam; g.fillRect(C.l + 1, C.bodyTop - 8, C.r - C.l - 2, 14);
+  g.fillStyle = `rgba(${Math.min(255, r + 60)},${Math.min(255, gr + 50)},${Math.min(255, b + 60)},${0.7 + 0.3 * pulse})`;
+  for (const [x0, x1] of [[C.l + 2, C.l + 9], [C.l + 17, C.l + 38], [C.l + 52, C.r - 17], [C.r - 9, C.r - 2]]) g.fillRect(x0, C.bodyTop - 0.4, x1 - x0, 0.9);
+  if (kind === 'magic') {
+    // Runes down the straps, lit one after another, and the lock's sigil.
+    const runes = 6;
+    for (const bx of [C.l + 12.5, C.r - 12.5]) for (let i = 0; i < runes; i++) {
+      const y = C.lidTop + 5 + i * 8, lit = 0.35 + 0.65 * Math.max(0, Math.cos((f - i / runes) * TAU));
+      g.strokeStyle = `rgba(150,210,255,${lit})`; g.lineWidth = 0.9;
+      g.beginPath(); g.moveTo(bx - 1.5, y - 2); g.lineTo(bx + 1.5, y); g.lineTo(bx - 1.5, y + 2); g.stroke();
+      if (lit > 0.8) softGlow(g, bx, y, 5, `rgba(110,190,255,${(lit - 0.8) * 2})`);
+    }
+    const lx = (C.l + C.r) / 2, ly = C.bodyTop + 3;
+    softGlow(g, lx, ly, 14 + pulse * 5, `rgba(110,190,255,${0.4 + 0.3 * pulse})`);
+    g.strokeStyle = `rgba(200,235,255,${0.7 + 0.3 * pulse})`; g.lineWidth = 1;
+    g.beginPath(); g.arc(lx, ly, 3.4, 0, TAU); g.moveTo(lx, ly - 5); g.lineTo(lx, ly + 5); g.moveTo(lx - 4, ly); g.lineTo(lx + 4, ly); g.stroke();
+    for (let i = 0; i < 4; i++) {                                                          // motes drifting up off the lid
+      const p = (f + i / 4) % 1, x = C.l + 16 + i * 17 + Math.sin((p + i) * TAU) * 3;
+      ball(g, x, C.lidTop - 2 - p * 16, 1.1 * (1 - p) + 0.3, `rgba(170,220,255,${0.9 * (1 - p)})`);
+    }
+  }
+  if (kind === 'vault') {
+    const lx = (C.l + C.r) / 2, ly = C.bodyTop + 1;
+    softGlow(g, lx, ly, 9 + pulse * 3, `rgba(255,60,80,${0.35 + 0.2 * pulse})`);              // the ruby smoulders
+    for (let i = 0; i < 3; i++) {                                                          // sparkles over the gold
+      const p = (f * 1 + i / 3) % 1, k = Math.sin(p * Math.PI);
+      if (k > 0.2) drawStar(g, [24, 62, 78][i], [C.bottom + 1, C.bodyTop - 1, C.bottom + 3][i], 3.6 * k, `rgba(255,250,210,${k})`);
+    }
+  }
+  // A glint gliding along the left strap, then the right, once a cycle.
+  const p = f * 2 % 1, bx = f < 0.5 ? C.l + 12.5 : C.r - 12.5, y = C.lidTop + p * (C.bottom - C.lidTop);
+  const k = Math.sin(p * Math.PI) * (kind === 'plain' ? 0.6 : 1);
+  if (k > 0.1) { softGlow(g, bx, y, 5 * k, `rgba(255,255,255,${0.5 * k})`); drawStar(g, bx, y, 3 * k, `rgba(255,255,255,${k})`); }
+}
+
+/* ---- The healing fountain ----
+ * A round stone basin with a carved wall and a mossy foot, a column rising from the pool to a shallow
+ * upper bowl, and a spout on top. Water jets up, spills over the bowl's lip in thin sheets, and
+ * splashes ripples into the pool; blue healing light and motes rise from it. Animated in FOUNTAIN_FRAMES.
+ */
+const FOUNTAIN_FRAMES = 10;
+const FOUNTAIN = { cx: 65, rimY: 88, rimRx: 56, rimRy: 13, base: 112, bowlY: 50, bowlRx: 25, bowlRy: 6, spoutY: 34 };
+
+function paintFountain(g, w, h, f) {
+  const F = FOUNTAIN, cx = F.cx, rnd = seededRandom(5);
+  // Damp ground: a dark wet ring round the foot, and its shadow.
+  const wet = g.createRadialGradient(cx, F.base, 20, cx, F.base, 66);
+  wet.addColorStop(0, 'rgba(10,20,30,.55)'); wet.addColorStop(1, 'rgba(10,20,30,0)');
+  g.fillStyle = wet; g.beginPath(); g.ellipse(cx, F.base + 2, 64, 10, 0, 0, TAU); g.fill();
+
+  // Basin wall: dressed stone blocks curving round, darker at the sides, moss at the foot.
+  g.save();
+  g.beginPath(); g.moveTo(cx - F.rimRx, F.rimY); g.ellipse(cx, F.rimY, F.rimRx, F.rimRy, 0, Math.PI, 0, true);
+  g.lineTo(cx + F.rimRx, F.base - F.rimRy); g.ellipse(cx, F.base - F.rimRy, F.rimRx, F.rimRy, 0, 0, Math.PI); g.closePath();
+  const wall = g.createLinearGradient(cx - F.rimRx, 0, cx + F.rimRx, 0);
+  wall.addColorStop(0, '#3a3644'); wall.addColorStop(0.3, '#7a7488'); wall.addColorStop(0.55, '#6a6478'); wall.addColorStop(1, '#2e2a38');
+  g.fillStyle = wall; g.fill(); g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 1.2; g.stroke();
+  g.clip();
+  const wallH = F.base - F.rimRy - F.rimY;
+  for (let row = 0; row < 2; row++) {                                                       // block courses
+    const y = F.rimY + 2 + row * wallH / 2;
+    for (let i = 0; i <= 8; i++) {
+      const a = Math.PI * (i + (row ? 0.5 : 0)) / 8, x = cx - Math.cos(a) * F.rimRx;
+      const yy = y + Math.sin(a) * F.rimRy;
+      limb(g, x, yy, x, yy + wallH / 2, 0.9, 'rgba(20,16,28,.6)');
+      limb(g, x + 1, yy + 1, x + 1, yy + wallH / 2 - 1, 0.5, 'rgba(255,255,255,.1)');
+    }
+    g.strokeStyle = 'rgba(20,16,28,.55)'; g.lineWidth = 0.9;
+    g.beginPath(); g.ellipse(cx, y + wallH / 2, F.rimRx, F.rimRy, 0, 0, Math.PI); g.stroke();
+  }
+  for (let i = 0; i < 40; i++) {                                                            // pits and flecks in the stone
+    const a = rnd() * Math.PI, x = cx - Math.cos(a) * F.rimRx * 0.97, y = F.rimY + 3 + Math.sin(a) * F.rimRy + rnd() * (wallH - 4);
+    ball(g, x, y, 0.4 + rnd() * 0.6, rnd() < 0.5 ? 'rgba(0,0,0,.3)' : 'rgba(255,255,255,.12)');
+  }
+  for (let i = 0; i < 26; i++) {                                                            // moss creeping up from the foot
+    const a = rnd() * Math.PI, x = cx - Math.cos(a) * F.rimRx * 0.98, y = F.base - F.rimRy + Math.sin(a) * F.rimRy - rnd() * 8;
+    g.fillStyle = `rgba(${60 + rnd() * 30},${110 + rnd() * 40},${50},${0.5 + rnd() * 0.3})`;
+    g.beginPath(); g.ellipse(x, y, 2 + rnd() * 3, 1 + rnd() * 1.5, 0, 0, TAU); g.fill();
+  }
+  // Water stains running down from the rim.
+  for (const x of [cx - 38, cx - 12, cx + 20, cx + 41]) {
+    const y0 = F.rimY + Math.sqrt(Math.max(0, 1 - ((x - cx) / F.rimRx) ** 2)) * F.rimRy;
+    const st = g.createLinearGradient(0, y0, 0, y0 + 16); st.addColorStop(0, 'rgba(20,30,40,.35)'); st.addColorStop(1, 'rgba(20,30,40,0)');
+    g.fillStyle = st; g.fillRect(x - 2, y0, 4, 16);
+  }
+  g.restore();
+  // A carved band of waves round the wall.
+  g.strokeStyle = 'rgba(160,200,230,.35)'; g.lineWidth = 1;
+  g.beginPath();
+  for (let i = 0; i <= 40; i++) {
+    const a = Math.PI * i / 40, x = cx - Math.cos(a) * F.rimRx * 0.99, y = F.rimY + 3 + Math.sin(a) * F.rimRy + Math.sin(i * 1.6) * 0.8;
+    i ? g.lineTo(x, y) : g.moveTo(x, y);
+  }
+  g.stroke();
+
+  // The rim: a thick lip of pale stone, worn smooth on top.
+  g.beginPath(); g.ellipse(cx, F.rimY, F.rimRx, F.rimRy, 0, 0, TAU); g.ellipse(cx, F.rimY + 0.5, F.rimRx - 7, F.rimRy - 3.2, 0, 0, TAU, true);
+  const rim = g.createLinearGradient(0, F.rimY - F.rimRy, 0, F.rimY + F.rimRy);
+  rim.addColorStop(0, '#5a5468'); rim.addColorStop(0.5, '#9a94a8'); rim.addColorStop(1, '#b4aec0');
+  g.fillStyle = rim; g.fill('evenodd'); g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 1; g.stroke();
+
+  // The pool: deep in the middle, lighter toward the near rim.
+  g.save(); g.beginPath(); g.ellipse(cx, F.rimY + 0.5, F.rimRx - 7, F.rimRy - 3.2, 0, 0, TAU); g.clip();
+  const pool = g.createRadialGradient(cx, F.rimY - 2, 4, cx, F.rimY, F.rimRx);
+  pool.addColorStop(0, '#2a8ad0'); pool.addColorStop(0.6, '#1a5a98'); pool.addColorStop(1, '#0e3460');
+  g.fillStyle = pool; g.fillRect(cx - F.rimRx, F.rimY - F.rimRy, F.rimRx * 2, F.rimRy * 2);
+  g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(cx, F.rimY - F.rimRy + 2.5, F.rimRx - 6, 3.5, 0, 0, TAU); g.fill();   // the far rim's shadow on the water
+  for (let i = 0; i < 6; i++) {                                                             // coins tossed in for luck, under the water
+    const x = cx - 30 + rnd() * 60, y = F.rimY - 2 + rnd() * 6;
+    g.fillStyle = 'rgba(220,180,70,.55)'; g.beginPath(); g.ellipse(x, y, 1.8, 0.8, 0, 0, TAU); g.fill();
+  }
+  g.restore();
+
+  // Column rising from the pool, ringed and fluted, to the upper bowl.
+  const colTop = F.bowlY + 4, colBot = F.rimY + 1;
+  const col = g.createLinearGradient(cx - 7, 0, cx + 7, 0);
+  col.addColorStop(0, '#4a4458'); col.addColorStop(0.35, '#aaa4b8'); col.addColorStop(1, '#3a3446');
+  g.fillStyle = col; g.beginPath(); g.moveTo(cx - 6, colTop); g.lineTo(cx + 6, colTop); g.lineTo(cx + 8, colBot); g.lineTo(cx - 8, colBot); g.closePath(); g.fill();
+  g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 1; g.stroke();
+  for (const x of [-3, 0, 3]) limb(g, cx + x, colTop + 4, cx + x * 1.25, colBot - 5, 0.6, 'rgba(0,0,0,.25)');   // flutes
+  for (const [y, rx] of [[colBot - 3, 10], [colTop + 18, 8], [colTop + 3, 8]]) {             // rings
+    g.fillStyle = '#8a849a'; g.beginPath(); g.ellipse(cx, y, rx, 2.4, 0, 0, TAU); g.fill(); g.strokeStyle = 'rgba(0,0,0,.5)'; g.stroke();
+    limb(g, cx - rx * 0.6, y - 1, cx + rx * 0.2, y - 1, 0.6, 'rgba(255,255,255,.35)');
+  }
+  for (const s of [-1, 1]) {                                                                  // carved leaves
+    g.fillStyle = 'rgba(90,140,90,.55)';
+    g.beginPath(); g.ellipse(cx + s * 3.5, colTop + 11, 2, 4.5, s * 0.5, 0, TAU); g.fill();
+  }
+
+  // Upper bowl: a shallow cup on the column.
+  g.beginPath(); g.ellipse(cx, F.bowlY, F.bowlRx, F.bowlRy, 0, 0, Math.PI); g.quadraticCurveTo(cx - F.bowlRx * 0.6, F.bowlY + 12, cx - 6, F.bowlY + 13);
+  g.lineTo(cx + 6, F.bowlY + 13); g.quadraticCurveTo(cx + F.bowlRx * 0.6, F.bowlY + 12, cx + F.bowlRx, F.bowlY); g.closePath();
+  const cup = g.createLinearGradient(cx - F.bowlRx, 0, cx + F.bowlRx, 0);
+  cup.addColorStop(0, '#3e384c'); cup.addColorStop(0.35, '#a49eb2'); cup.addColorStop(1, '#342e40');
+  g.fillStyle = cup; g.fill(); g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 1; g.stroke();
+  for (let i = 1; i < 6; i++) {                                                               // scalloped underside
+    const x = cx - F.bowlRx + i * F.bowlRx / 3;
+    g.strokeStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.moveTo(x, F.bowlY + 2 + Math.abs(i - 3) * -0.5); g.quadraticCurveTo(x * 0.5 + cx * 0.5, F.bowlY + 9, cx, F.bowlY + 12); g.stroke();
+  }
+  g.beginPath(); g.ellipse(cx, F.bowlY, F.bowlRx, F.bowlRy, 0, 0, TAU); g.fillStyle = '#b0aabe'; g.fill(); g.stroke();
+  g.beginPath(); g.ellipse(cx, F.bowlY + 0.4, F.bowlRx - 3.5, F.bowlRy - 1.8, 0, 0, TAU); g.fillStyle = '#2a7ac0'; g.fill();
+
+  // The spout: a small pedestal and a carved fish's head, pouring upward.
+  g.fillStyle = '#8a849a'; g.fillRect(cx - 3, F.spoutY + 4, 6, F.bowlY - F.spoutY - 4);
+  g.strokeStyle = 'rgba(0,0,0,.5)'; g.strokeRect(cx - 3, F.spoutY + 4, 6, F.bowlY - F.spoutY - 4);
+  g.beginPath(); g.ellipse(cx, F.spoutY + 3, 5, 4, 0, 0, TAU); g.fillStyle = '#9a94a8'; g.fill(); g.stroke();
+  ball(g, cx - 2, F.spoutY + 2, 0.9, '#1a1420'); ball(g, cx + 2, F.spoutY + 2, 0.9, '#1a1420');
+  g.fillStyle = '#1a1420'; g.beginPath(); g.ellipse(cx, F.spoutY, 1.8, 1, 0, 0, TAU); g.fill();
+
+  // Ripples spreading over the pool and the upper bowl.
+  g.save(); g.beginPath(); g.ellipse(cx, F.rimY + 0.5, F.rimRx - 7, F.rimRy - 3.2, 0, 0, TAU); g.clip();
+  for (const sx of [-30, 30]) for (let k = 0; k < 3; k++) {
+    const p = (f + k / 3) % 1;
+    g.strokeStyle = `rgba(200,235,255,${0.55 * (1 - p)})`; g.lineWidth = 0.9;
+    g.beginPath(); g.ellipse(cx + sx, F.rimY + 2, 3 + p * 14, 1 + p * 3.5, 0, 0, TAU); g.stroke();
+  }
+  g.restore();
+  for (let k = 0; k < 2; k++) {
+    const p = (f + k / 2) % 1;
+    g.strokeStyle = `rgba(200,235,255,${0.5 * (1 - p)})`; g.lineWidth = 0.7;
+    g.beginPath(); g.ellipse(cx, F.bowlY + 0.4, 2 + p * 16, 0.6 + p * 3, 0, 0, TAU); g.stroke();
+  }
+}
+
+/** The fountain's moving water and healing light, drawn bright even in the dark. */
+function paintFountainGlow(g, w, h, f) {
+  const F = FOUNTAIN, cx = F.cx;
+  softGlow(g, cx, F.rimY - 6, 62, 'rgba(80,170,255,.28)');
+  softGlow(g, cx, F.bowlY - 4, 26, 'rgba(140,220,255,.3)');
+  // Sheets of water spilling over the bowl's lip, curving out and down into the pool.
+  for (const s of [-1, 1]) {
+    const x0 = cx + s * (F.bowlRx - 2), y0 = F.bowlY + 1, x1 = cx + s * 30, y1 = F.rimY + 2;
+    const sheet = g.createLinearGradient(0, y0, 0, y1);
+    sheet.addColorStop(0, 'rgba(170,225,255,.55)'); sheet.addColorStop(1, 'rgba(170,225,255,.2)');
+    g.fillStyle = sheet;
+    g.beginPath(); g.moveTo(x0 - s * 4, y0); g.quadraticCurveTo(x0 + s * 6, y0 + 2, x1 + s * 3, y1);
+    g.lineTo(x1 - s * 3, y1); g.quadraticCurveTo(x0 + s * 1, y0 + 6, x0 - s * 8, y0 + 1); g.closePath(); g.fill();
+    g.strokeStyle = 'rgba(225,245,255,.85)'; g.lineWidth = 0.8; g.setLineDash([4, 5]);     // streaks running down it
+    for (const o of [-1.5, 1.5]) {
+      g.lineDashOffset = -f * 18 + o * 3;
+      g.beginPath(); g.moveTo(x0 + o * s - s * 2, y0 + 0.5); g.quadraticCurveTo(x0 + s * 4 + o, y0 + 3, x1 + o, y1); g.stroke();
+    }
+    g.setLineDash([]);
+    for (let k = 0; k < 4; k++) {                                                         // splash where it lands
+      const p = (f * 2 + k / 4) % 1, a = -Math.PI / 2 + (k - 1.5) * 0.5;
+      ball(g, x1 + Math.cos(a) * p * 7, y1 + Math.sin(a) * p * 7 + p * p * 8, 0.9 * (1 - p) + 0.3, `rgba(220,245,255,${0.9 * (1 - p)})`);
+    }
+    softGlow(g, x1, y1, 7, 'rgba(200,240,255,.45)');
+  }
+  // The jet from the spout: up, then arcing down into the bowl on both sides.
+  const jet = g.createLinearGradient(0, F.spoutY - 18, 0, F.spoutY);
+  jet.addColorStop(0, 'rgba(220,245,255,.25)'); jet.addColorStop(1, 'rgba(220,245,255,.9)');
+  g.strokeStyle = jet; g.lineWidth = 2.4; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(cx, F.spoutY - 1); g.lineTo(cx, F.spoutY - 15 - Math.sin(f * TAU) * 1.5); g.stroke();
+  g.strokeStyle = 'rgba(200,238,255,.75)'; g.lineWidth = 1.1;
+  for (const s of [-1, 1]) {
+    g.beginPath(); g.moveTo(cx, F.spoutY - 15); g.quadraticCurveTo(cx + s * 10, F.spoutY - 20, cx + s * 15, F.bowlY - 1); g.stroke();
+  }
+  for (let k = 0; k < 6; k++) {                                                           // droplets riding the arcs
+    const p = (f + k / 6) % 1, s = k % 2 ? 1 : -1, t = p;
+    const x = (1 - t) ** 2 * cx + 2 * (1 - t) * t * (cx + s * 10) + t * t * (cx + s * 15);
+    const y = (1 - t) ** 2 * (F.spoutY - 15) + 2 * (1 - t) * t * (F.spoutY - 20) + t * t * (F.bowlY - 1);
+    ball(g, x, y, 1, 'rgba(240,252,255,.95)');
+  }
+  // Glints on the pool.
+  for (let k = 0; k < 5; k++) {
+    const p = (f + k * 0.37) % 1, x = cx - 36 + k * 18 + Math.sin((f + k) * TAU) * 2, y = F.rimY - 1 + (k % 2) * 4;
+    const a = Math.sin(p * Math.PI);
+    if (a > 0.3) drawStar(g, x, y, 2.4 * a, `rgba(255,255,255,${a})`);
+  }
+  // Healing motes rising from the water.
+  for (let k = 0; k < 7; k++) {
+    const p = (f + k / 7) % 1, x = cx - 34 + k * 11 + Math.sin((p * 2 + k * 0.3) * TAU) * 3, y = F.rimY - 2 - p * 70;
+    softGlow(g, x, y, 4, `rgba(150,230,255,${0.5 * Math.sin(p * Math.PI)})`);
+    ball(g, x, y, 0.9, `rgba(230,250,255,${0.95 * Math.sin(p * Math.PI)})`);
+  }
+  // A rune ring glowing faintly on the near wall.
+  g.fillStyle = 'rgba(140,220,255,.55)';
+  for (let i = 0; i < 5; i++) {
+    const a = Math.PI * (0.2 + i * 0.15), x = cx - Math.cos(a) * F.rimRx * 0.99, y = F.rimY + 7 + Math.sin(a) * F.rimRy;
+    const lit = 0.4 + 0.6 * Math.max(0, Math.cos((f - i / 5) * TAU));
+    g.globalAlpha = lit; g.fillRect(x - 0.5, y - 2, 1, 4); g.fillRect(x - 1.6, y - 0.5, 3.2, 1); g.globalAlpha = 1;
+  }
 }
 
 function paintLadder(g, w, h) {
@@ -1296,7 +1686,10 @@ function spriteFor(entity) {
   if (entity.kind === 'pillar') return pillarSprite(wallStyleFor(dungeon.depth));
   if (entity.sprite) return entity.sprite;
   const S = Ray.sprites;
-  if (entity.kind === 'chest') return (entity.sprite = S.chest);
+  if (entity.kind === 'chest') {
+    const kind = entity.vault ? 'vault' : entity.magic ? 'magic' : 'plain', key = 'chest:' + kind;
+    return (entity.sprite = S[key] || (S[key] = chestSprite(kind)));
+  }
   if (entity.kind === 'fountain') return (entity.sprite = S.fountain);
   if (entity.kind === 'stairs') return (entity.sprite = S.stairs);
   if (entity.kind === 'exit') return (entity.sprite = S.exit);
@@ -1327,8 +1720,7 @@ function initRaycaster() {
   Ray.overImage = Ray.overCtx.createImageData(Ray.w, Ray.h);
   Ray.ovz = new Float32Array(Ray.w);
   Ray.sprites = {
-    chest: makeSprite(90, 64, paintChest, 2),
-    fountain: makeSprite(130, 120, paintFountain, 4),
+    fountain: makeAnimSprite(FOUNTAIN_FRAMES, 95, 130, 124, paintFountain, 4, paintFountainGlow, 1.6),
     stairs: makeSprite(140, 130, paintStairs, 3),
     exit: makeSprite(70, 150, paintLadder, 4),
     key: makeSprite(80, 60, paintKey, 4),
@@ -1496,7 +1888,7 @@ function drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now, anyOverl
     if (entity.hidden) continue;
     const cx = entity.rx + 0.5 - pose.x, cy = entity.ry + 0.5 - pose.y;
     if (cx * cx + cy * cy > 200) continue;
-    const sprite = spriteFor(entity);
+    const sprite = spriteFrame(spriteFor(entity), now, entity);
     // A group stands in two ranks: the back one a little beyond the tile's middle, the front one a little before it.
     const parts = sprite.ranks ? sprite.ranks.map((s, i) => [s, i === 0 ? RANK_OFFSET : -RANK_OFFSET]).filter(([s]) => s) : [[sprite, 0]];
     for (const [part, shift] of parts) {

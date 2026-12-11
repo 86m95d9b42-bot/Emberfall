@@ -1,4 +1,4 @@
 {
-  "version": "1.3.2",
-  "notes": "Heroes and monsters are more lifelike: knees and elbows bend as they walk, wind up and strike; faces scowl, shout and wince; badly hurt heroes hunch and pant; hits flash the whole figure; units kick up dust as they walk, and wisps rise from the fallen."
+  "version": "1.3.3",
+  "notes": "Treasure chests and healing fountains are redrawn in fine detail and animated. Chests come in three kinds you can tell apart from across the room: plain oak, rune-lit magic chests, and gilded vault chests spilling gold. Fountains have running water, rippling pools, and healing light rising from them."
 }
