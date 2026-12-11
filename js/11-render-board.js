@@ -1338,7 +1338,8 @@ const STRIKE_POSE = {                                         // arm angle (nega
  * No action with swing > 0 (screens outside battle) just raises the weapon arm, as it always did.
  */
 function figureMotion(look, pose) {
-  const m = { arm: 0, armDx: 0, lean: 0, far: [0, 0], step: [0, 0], lift: [0, 0], bob: 0, nod: 0, shut: false, smear: null, upright: false, aim: 0, glow: 0 };
+  // elbow: how bent the weapon arm is (0 straight, 1 sharply); crouch: knees bending under the body; shout: mouth open, 0..1
+  const m = { arm: 0, armDx: 0, lean: 0, far: [0, 0], step: [0, 0], lift: [0, 0], bob: 0, nod: 0, shut: false, smear: null, upright: false, aim: 0, glow: 0, elbow: 0.25, crouch: 0, shout: 0, wince: 0 };
   const act = pose.action, s = pose.swing || 0, style = look.strike === 'thrust' ? 'thrust' : 'slash';
 
   if (pose.walk) {                                            // arms swing against the legs, feet lift as they come through
@@ -1354,9 +1355,16 @@ function figureMotion(look, pose) {
   else if (act === 'strike' || act === 'recover') {
     const { wind, hit } = STRIKE_POSE[style], cut = WIND[style];
     let from = wind, to = hit, t;
-    if (act === 'strike' && s < cut) { from = { arm: 0, dx: 0, lean: 0, far: [0, 0] }; to = wind; t = easeInOut(s / cut); }
-    else if (act === 'strike') { t = easeOut((s - cut) / (1 - cut)); m.step = [-1.5 * t, 3 * t]; }
-    else { from = hit; to = { arm: 0, dx: 0, lean: 0, far: [0, 0] }; t = easeInOut(1 - s); m.step = [-1.5 * s, 3 * s]; }
+    if (act === 'strike' && s < cut) {                        // coil: elbow cocked, knees sinking
+      from = { arm: 0, dx: 0, lean: 0, far: [0, 0] }; to = wind; t = easeInOut(s / cut);
+      m.elbow = mix(0.25, 1, t); m.crouch = 0.7 * t; m.shout = 0.25 * t;
+    } else if (act === 'strike') {                            // the blow: arm snaps straight, a shout, a lunge
+      t = easeOut((s - cut) / (1 - cut)); m.step = [-1.5 * t, 3 * t];
+      m.elbow = mix(1, 0, t); m.crouch = mix(0.7, 0.45, t); m.shout = t;
+    } else {
+      from = hit; to = { arm: 0, dx: 0, lean: 0, far: [0, 0] }; t = easeInOut(1 - s); m.step = [-1.5 * s, 3 * s];
+      m.elbow = mix(0, 0.25, t); m.crouch = 0.45 * s; m.shout = s;
+    }
     m.arm += mix(from.arm, to.arm, t); m.armDx += mix(from.dx, to.dx, t); m.lean += mix(from.lean, to.lean, t);
     m.far[0] += mix(from.far[0], to.far[0], t); m.far[1] += mix(from.far[1], to.far[1], t);
     if (act === 'recover' && style === 'slash') m.arm += 0.75 * Math.sin((1 - s) * Math.PI);   // the blade carries on down before it comes back
@@ -1367,19 +1375,24 @@ function figureMotion(look, pose) {
     m.arm += -2.45 * c + Math.sin(T * 31) * 0.035 * c;       // focus held high, trembling with the power
     m.lean -= 0.07 * c; m.far[0] += 5 * c; m.far[1] -= 11 * c; m.nod -= 0.12 * c;
     m.glow = c * (1 + Math.max(0, pose.draw || 0) * 0.6);
+    m.elbow = mix(0.25, 0.1, c); m.crouch = 0.2 * c; m.shout = 0.35 * c;
   } else if (act === 'hurl') {
     m.arm += -1.55; m.armDx += 2.5; m.lean += 0.1; m.far[0] -= 3; m.step = [-1, 2]; m.glow = 0.6;
+    m.elbow = 0; m.crouch = 0.4; m.shout = 0.8;
   } else if (act === 'shoot' || act === 'loose') {
     m.aim = act === 'shoot' ? easeInOut(Math.min(1, (pose.draw || 0) * 2)) : 1;
     m.arm += -(ARM_REST - 0.05) * m.aim; m.upright = look.bow; m.lean -= 0.04 * m.aim;
+    m.elbow = mix(0.25, 0, m.aim); m.crouch = 0.3 * m.aim;    // bow arm locked straight, knees soft
     if (act === 'loose') { m.far[0] -= 4; m.far[1] -= 2; m.aim = 0; }   // the drawing hand flies back on release
   }
 
   if (pose.hurt > 0) {                                        // a flinch: head snaps back, eyes squeezed shut, arms thrown out
     const k = easeInOut(Math.min(1, pose.hurt));
     m.nod -= 0.3 * k; m.arm += 0.55 * k; m.far[0] -= 4 * k; m.far[1] -= 5 * k; m.lean -= 0.1 * k; m.shut = m.shut || k > 0.25;
+    m.elbow = Math.max(m.elbow, 0.7 * k); m.crouch = Math.max(m.crouch, 0.35 * k); m.shout = Math.max(m.shout, 0.7 * k); m.wince = k;
   }
-  if (pose.dying > 0) { const f = pose.dying; m.nod -= 0.2 * f; m.arm += 0.8 * f; m.far[0] -= 3 * f; m.far[1] -= 6 * f; m.shut = true; }
+  if (pose.weary && !act && !pose.walk) { m.lean += 0.07; m.nod += 0.09; m.crouch += 0.3; m.arm += 0.12; m.wince = Math.max(m.wince, 0.4); }   // badly hurt: hunched and panting
+  if (pose.dying > 0) { const f = pose.dying; m.nod -= 0.2 * f; m.arm += 0.8 * f; m.far[0] -= 3 * f; m.far[1] -= 6 * f; m.shut = true; m.crouch += 0.8 * f; m.elbow = mix(m.elbow, 0.6, f); m.shout = Math.max(m.shout * (1 - f), 0.5 * f); }
   return m;
 }
 
@@ -1504,6 +1517,38 @@ function shadedLimb(g, x1, y1, x2, y2, width, color, dim = 1) {
   g.globalAlpha = alpha;
 }
 
+/**
+ * A two-part limb bending at a joint (a → b → c: hip, knee, ankle or shoulder, elbow, hand). Both outlines
+ * go down before either fill, so the joint reads as one smooth piece; the lower part tapers a little and
+ * the inside of the joint gets a soft crease. Skeletons get bare bones with a knob at the joint.
+ */
+function jointedLimb(g, a, b, c, width, color, dim = 1, bony = false, taper = 0.86) {
+  const col = dim === 1 ? color : shadeHex(color, dim), w2 = width * taper;
+  if (bony) {
+    limb(g, ...a, ...b, width, col); limb(g, ...b, ...c, w2, col);
+    ball(g, ...b, width * 0.72, col); ball(g, ...b, width * 0.3, 'rgba(60,50,40,.35)');
+    return;
+  }
+  limb(g, ...a, ...b, width + 1.4, OUTLINE); limb(g, ...b, ...c, w2 + 1.4, OUTLINE);
+  limb(g, ...a, ...b, width, col); limb(g, ...b, ...c, w2, col);
+  const alpha = g.globalAlpha;
+  g.globalAlpha = alpha * 0.55 * dim;
+  for (const [p, q, w] of [[a, b, width], [b, c, w2]]) {                   // lit edge toward the upper left
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, nx = -(q[1] - p[1]) / len, ny = (q[0] - p[0]) / len;
+    const off = w * 0.24 * (nx > 0 ? -1 : 1);
+    limb(g, p[0] + nx * off, p[1] + ny * off, q[0] + nx * off, q[1] + ny * off, Math.max(0.6, w * 0.3), lightHex(color, 0.35));
+  }
+  g.globalAlpha = alpha * 0.22;
+  ball(g, b[0], b[1], width * 0.32, '#000');                              // crease in the joint
+  g.globalAlpha = alpha;
+}
+
+/** Where a joint sits: partway from a to c, pushed out sideways by `bend` (positive bends to the left of a → c). */
+function jointAt(a, c, bend, along = 0.5) {
+  const dx = c[0] - a[0], dy = c[1] - a[1], len = Math.hypot(dx, dy) || 1;
+  return [a[0] + dx * along - (dy / len) * bend, a[1] + dy * along + (dx / len) * bend];
+}
+
 /** A hand: a ball with a little shading. */
 function drawHand(g, x, y, r, skin, dim = 1) {
   ball(g, x, y, r + 0.6, OUTLINE);
@@ -1567,7 +1612,6 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
   const shoulderX = 7 * build;
   const limbW = look.limbWidth || 4.5;
   const bony = limbW < 3;                                                    // skeletons: thin bones, no volume
-  const arm = (x1, y1, x2, y2, w, color, dim) => (bony ? limb(g, x1, y1, x2, y2, w, dim === 1 ? color : shadeHex(color, dim)) : shadedLimb(g, x1, y1, x2, y2, w, color, dim));
   const hand = (x, y, r, dim) => (bony ? ball(g, x, y, r, dim === 1 ? look.skin : shadeHex(look.skin, dim)) : drawHand(g, x, y, r, look.skin, dim));
 
   // Idle motion, only while standing (walking and attacking have their own).
@@ -1592,7 +1636,14 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
     const x = side * 3.4 * build + (look.robe ? 0 : pose.walk * side);
     const far = side < 0;
     if (look.robe) { ball(g, x + 1.5 + step, -1.2 - up, 2.6, far ? '#2a1a10' : '#3a2416'); continue; }
-    arm(x, -14, x + pose.walk * side * 0.4 + step, -3 - up, (limbW + 0.5) * build, look.legs, far ? 0.72 : 1);
+    // Hip, knee and ankle: the knee juts forward as the foot comes through and as the figure sinks into a blow.
+    const sink = motion.crouch * 1.6, hip = [x, -14 + sink], ankle = [x + pose.walk * side * 0.4 + step, -3 - up];
+    const knee = jointAt(hip, ankle, -(0.7 * build + up * 0.9 + motion.crouch * 2.4), 0.5);
+    jointedLimb(g, hip, knee, ankle, (limbW + 0.5) * build, look.legs, far ? 0.72 : 1, bony, 0.88);
+    if (!bony && look.boots) {                                                                    // a kneecap catching the light
+      g.fillStyle = `rgba(255,255,255,${far ? 0.06 : 0.14})`;
+      g.beginPath(); g.ellipse(knee[0] + 0.6 * build, knee[1] - 0.3, 1.5 * build, 1.1 * build, 0, 0, TAU); g.fill();
+    }
     const fx = x + step;
     g.save(); g.translate(0, -up);
     if (look.boots) {
@@ -1602,6 +1653,9 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
       limb(g, fx - 2 * build, -4, fx + 2.6 * build, -4, 0.9, lightHex(look.boots, far ? 0.1 : 0.25));   // cuff
       ball(g, fx + 2.4 * build, -2.6, 0.9, `rgba(255,255,255,${far ? 0.08 : 0.18})`);                  // toe shine
       limb(g, fx - 2.6 * build, -0.5, fx + 3.4 * build, -0.5, 0.8, 'rgba(0,0,0,.35)');                  // sole
+      g.strokeStyle = `rgba(0,0,0,${far ? 0.2 : 0.3})`; g.lineWidth = 0.45;                             // laces
+      for (const k of [0, 1]) { g.beginPath(); g.moveTo(fx + (0.2 + k * 1.1) * build, -3.6); g.lineTo(fx + (1 + k * 1.1) * build, -2.4); g.stroke(); }
+      limb(g, fx - 2.8 * build, -2, fx - 2.8 * build, -0.9, 1, shadeHex(look.boots, far ? 0.5 : 0.6)); // heel
     } else {
       ball(g, fx + 1.2, -1.6, 2.4 * build, far ? shadeHex(look.skin, 0.75) : look.skin);
     }
@@ -1609,7 +1663,14 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
   }
 
   g.save();
-  g.translate(shift, pose.breathe * (alive ? idle.breath || 1 : 1) + motion.bob);
+  g.translate(shift, pose.breathe * (alive ? idle.breath || 1 : 1) + motion.bob + (look.robe ? motion.crouch * 0.8 : motion.crouch * 1.6));
+  const cuffed = !bony && look.sleeve && look.sleeve !== look.skin;          // sleeves end in a darker cuff or bracer at the wrist
+  const cuff = (e, h, w, dim) => {
+    if (!cuffed) return;
+    const p = [mix(e[0], h[0], 0.62), mix(e[1], h[1], 0.62)], q = [mix(e[0], h[0], 0.84), mix(e[1], h[1], 0.84)];
+    limb(g, ...p, ...q, w + 1.6, OUTLINE); limb(g, ...p, ...q, w + 0.6, shadeHex(look.sleeve, 0.62 * dim));
+    limb(g, p[0] - 0.3, p[1] - 0.2, q[0] - 0.3, q[1] - 0.2, 0.5, `rgba(255,255,255,${0.22 * dim})`);
+  };
   if (motion.lean) { const hip = look.robe ? -4 : -13; g.translate(0, hip); g.rotate(motion.lean); g.translate(0, -hip); }   // the body leans into a blow, back from a hit
 
   // The weapon arm's angle, and where its hand ends up (a bow's string hand reaches for it).
@@ -1621,7 +1682,10 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
   // Far arm, drifting a little while idle.
   let farHand = [-shoulderX - 1 + farDrift * 0.4 + motion.far[0], FIGURE.shoulderY + FIGURE.handDrop + farDrift * 0.3 + motion.far[1]];
   if (stringHand) farHand = [mix(farHand[0], stringHand[0], motion.aim), mix(farHand[1], stringHand[1], motion.aim)];
-  arm(-shoulderX, FIGURE.shoulderY, ...farHand, limbW * build, look.sleeve, 0.72);
+  const farShoulder = [-shoulderX, FIGURE.shoulderY];
+  const farElbow = jointAt(farShoulder, farHand, (1.1 + motion.elbow * 1.4 + (stringHand ? motion.aim * 1.5 : 0)) * build, 0.5);
+  jointedLimb(g, farShoulder, farElbow, farHand, limbW * build, look.sleeve, 0.72, bony);
+  cuff(farElbow, farHand, limbW * build * 0.86, 0.72);
   hand(...farHand, 2.3 * build, 0.8);
   if (look.offhand) { g.save(); g.translate(...farHand); look.offhand(g, pose); g.restore(); }
 
@@ -1672,7 +1736,23 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
     ball(g, hx + 7.4, hy + 1.8, 1.25, shadeHex(look.skin, 0.86));                                   // nose
     ball(g, hx + 7.1, hy + 1.4, 0.45, 'rgba(255,255,255,.35)');
     ball(g, 2.8, -33.6, 1.1, 'rgba(230,90,90,.18)');                                                // cheek
-    limb(g, 4.6, -32.6, 7, -32.8, 0.8, shadeHex(look.skin, 0.55));                                  // mouth
+    ball(g, 2.4, -34.2, 0.9, `rgba(230,90,90,${0.12 + motion.shout * 0.18})`);                      // flushed with effort
+  }
+  if (!look.face) {
+    // The mouth: a line at rest, gritted teeth while winding up, open in a shout on the blow or a cry when hit.
+    const open = motion.shout;
+    if (open > 0.45) {
+      const ry = 0.5 + open * 1.1, rx = 1.1 + open * 0.4;
+      g.fillStyle = '#3a1210'; g.beginPath(); g.ellipse(5.9, -32.6 + ry * 0.3, rx, ry, -0.05, 0, TAU); g.fill();
+      g.fillStyle = look.eyes ? '#e8e0c0' : '#f6f2ea'; g.fillRect(5.9 - rx * 0.7, -32.6 + ry * 0.3 - ry * 0.85, rx * 1.4, ry * 0.35);   // top teeth
+      if (look.eyes) for (const tx of [5.9 - rx * 0.6, 5.9 + rx * 0.6]) polygon(g, [[tx - 0.4, -32.6 - ry * 0.4], [tx + 0.4, -32.6 - ry * 0.4], [tx, -32.6 + ry * 0.4]], '#f4efe0');   // monsters bare fangs
+    } else if (open > 0.15) {
+      g.fillStyle = '#3a1210'; g.fillRect(4.6, -33.3, 2.6, 1.3);
+      g.fillStyle = '#f6f2ea'; g.fillRect(4.8, -33.1, 2.2, 0.9);
+      limb(g, 4.8, -32.65, 7, -32.65, 0.25, 'rgba(60,30,20,.6)');
+    } else if (!bony) {
+      limb(g, 4.6, -32.6, 7, -32.8 + motion.wince * 0.5, 0.8, shadeHex(look.skin, 0.55));
+    }
   }
   if (look.face) look.face(g, pose);
   else {
@@ -1687,8 +1767,11 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
       }
       ball(g, ex - 0.35, -37.9, Math.max(0.3, size * 0.28), 'rgba(255,255,255,.9)');               // catch-light
     }
-    limb(g, 2, -39.4 - glance * 0.4, 4.4, -39.9 - glance * 0.4, 0.8, 'rgba(40,24,14,.55)');         // brows, raised when looking up
-    limb(g, 5.6, -39.9 - glance * 0.4, 8, -40.2 - glance * 0.4, 0.8, 'rgba(40,24,14,.55)');
+    // Brows: raised when looking up, knitted down in a fierce scowl on the attack, pinched up in pain.
+    const knit = motion.wince > 0.2 ? -motion.wince * 1.1 : motion.shout * 1.0, by = -glance * 0.4;
+    const browCol = color ? 'rgba(20,10,6,.75)' : 'rgba(40,24,14,.55)', bw = color ? 1 : 0.8;
+    limb(g, 2, -39.4 + by - knit * 0.2, 4.4, -39.9 + by + knit, bw, browCol);
+    limb(g, 5.6, -39.9 + by + knit, 8, -40.2 + by - knit * 0.2, bw, browCol);
   }
   if (shut && !look.lidAfterHat) drawLids(g, look);
   g.fillStyle = 'rgba(255,255,255,.16)'; g.beginPath(); g.ellipse(-1.6, -40.8, 3.4, 2, -0.5, 0, TAU); g.fill();  // shine
@@ -1702,7 +1785,9 @@ function drawFigure(g, look, pose = { walk: 0, breathe: 0, swing: 0 }) {
   g.translate(shoulderX + motion.armDx, FIGURE.shoulderY);
   if (motion.smear) drawSmear(g, motion.smear, FIGURE.handDrop + (look.bow ? 6 : 17));
   g.rotate(armAngle);
-  arm(0, 0, 1, FIGURE.handDrop, limbW * build, look.sleeve, 1);
+  const nearElbow = [-(0.5 + motion.elbow * 2.8) * build, FIGURE.handDrop * 0.5];         // the elbow points back, more when cocked
+  jointedLimb(g, [0, 0], nearElbow, [1, FIGURE.handDrop], limbW * build, look.sleeve, 1, bony);
+  cuff(nearElbow, [1, FIGURE.handDrop], limbW * build * 0.86, 1);
   g.translate(1, FIGURE.handDrop);
   if (motion.upright) g.rotate(-armAngle);                                           // a bow stays upright in the hand
   look.weapon?.(g, pose);
@@ -2242,9 +2327,10 @@ function unitPose(unit, now) {
   if (!casting) unit.castStart = 0;
   else if (!unit.castStart) unit.castStart = now;
   const stride = now / (45 * Math.max(0.25, scale));
+  const weary = unit.team === 'hero' && !unit.dead && unit.hp > 0 && unit.hp / unit.maxHp < 0.3;   // badly hurt heroes pant and hunch
   return {
     walk: unit.walking ? Math.sin(stride) * 3.5 : 0, stride: unit.walking ? stride : null,
-    breathe: Math.sin(now / 320 + unit.id * 1.7) * 0.7,
+    breathe: weary ? Math.sin(now / 170 + unit.id * 1.7) * 1.1 : Math.sin(now / 320 + unit.id * 1.7) * 0.7, weary,
     swing: unit.swing, action: unit.action || (casting ? 'cast' : null), draw: unit.draw,
     cast: casting ? easeInOut(clamp((now - unit.castStart) / (180 * scale), 0, 1)) : 0,
     castT: casting ? (now - unit.castStart) / 1000 / scale : 0,
@@ -2269,7 +2355,13 @@ function bodyMotion(unit, look, pose, now) {
     m.dy -= 3 * pose.cast; m.rot -= 0.05 * pose.cast * k;
     if (custom) { const throb = 1 + 0.045 * Math.sin(pose.castT * 14) * pose.cast; m.sx *= throb; m.sy *= 2 - throb; }
   }
-  if (custom && pose.walk) { m.rot += Math.sin(pose.stride) * 0.07; m.dy -= Math.abs(Math.cos(pose.stride)) * 1.4; }
+  if (custom && pose.walk) {                                             // a bounding gait: squash on each landing, stretch in the air
+    const c = Math.abs(Math.cos(pose.stride));
+    m.rot += Math.sin(pose.stride) * 0.07; m.dy -= c * 1.4; m.sy += (c - 0.5) * 0.06; m.sx -= (c - 0.5) * 0.04;
+  } else if (custom && !pose.action && !(pose.hurt > 0) && !(pose.dying > 0)) {   // standing: a slow heave of breath
+    const b = Math.sin(now / 480 + unit.id * 1.9) * 0.022;
+    m.sy += b; m.sx -= b * 0.6;
+  }
   if (pose.hurt > 0) {                                                   // knocked back, squashed, shaking
     const h = easeInOut(Math.min(1, pose.hurt)), away = (unit.hurtDir || -unit.facing) * unit.facing;
     m.rot += away * 0.2 * h; m.dx += away * 5 * h + Math.sin(now / 17) * 1.3 * h * h;
@@ -2300,6 +2392,49 @@ function drawCastCircle(foot, size, color, amount, T) {
   ctx.restore();
 }
 
+/** Units that drift above the floor: no dust under them. */
+const FLOATERS = new Set(['ghost', 'bat']);
+/** Whether the canvas can tint what it draws (a hit flash then lights the figure itself, not just a glow over it). */
+const FILTERS_OK = typeof CanvasRenderingContext2D !== 'undefined' && 'filter' in CanvasRenderingContext2D.prototype;
+
+/** Little puffs of dust kicked up behind a walking unit, each swelling and fading as it is left behind. */
+function drawFootDust(foot, size, unit, now) {
+  const stride = now / (45 * Math.max(0.25, Settings.timeScale()));
+  ctx.save();
+  for (let k = 0; k < 3; k++) {
+    const p = (stride / Math.PI + k / 3) % 1, back = -unit.facing * (3 + p * 12) * size;
+    const r = (1.5 + p * 4.5) * size, side = (k % 2 ? 1 : -1) * 3 * size;
+    ctx.fillStyle = `rgba(190,170,140,${0.22 * (1 - p)})`;
+    ctx.beginPath(); ctx.ellipse(foot.x + back, foot.y - p * 4 * size + side * 0.3, r, r * 0.6, 0, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * As a unit falls, motes lift off it and rise: golden sparks for a fallen hero, a pale green soul-light
+ * for the undead, embers for fire creatures and grey dust for the rest.
+ */
+function drawDeathWisps(unit, foot, size, now) {
+  const f = unit.fall, undead = ['archer', 'ghost', 'zombie', 'lich', 'gravehook', 'necromancer'].includes(unit.type);
+  const fiery = ['emberKing', 'golem', 'imp'].includes(unit.type);
+  const color = unit.team === 'hero' ? [255, 220, 130] : undead ? [170, 255, 190] : fiery ? [255, 140, 60] : [200, 190, 170];
+  const glowing = unit.team === 'hero' || undead || fiery;
+  ctx.save();
+  if (glowing) ctx.globalCompositeOperation = 'lighter';
+  const n = unit.def.large ? 14 : 9, height = (unit.def.large ? 60 : 40) * size;
+  for (let i = 0; i < n; i++) {
+    const seed = (unit.id * 13.7 + i * 7.31) % 1, start = (i / n) * 0.45, p = clamp((f - start) / (1 - start), 0, 1);
+    if (p <= 0 || p >= 1) continue;
+    const x = foot.x + (seed - 0.5) * 22 * size + Math.sin(now / 260 + i * 2.1) * 4 * size * p;
+    const y = foot.y - height * (0.15 + seed * 0.5) - p * 34 * size;
+    const a = Math.sin(p * Math.PI) * (glowing ? 0.85 : 0.5), r = (glowing ? 1.4 : 2.4) * size * (1 + p * (glowing ? 0.4 : 1.4));
+    if (glowing) softGlow(ctx, x, y, r * 3.2, `rgba(${color.join(',')},${a * 0.35})`);
+    ctx.fillStyle = `rgba(${color.join(',')},${a})`;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawUnit(unit, now) {
   const foot = footOf(unit);
   const size = figureSize(unit);
@@ -2309,8 +2444,13 @@ function drawUnit(unit, now) {
 
   ctx.save();
   ctx.globalAlpha = Math.max(0, unit.alpha);
-  ctx.fillStyle = 'rgba(0,0,0,.45)';                                  // shadow
-  ctx.beginPath(); ctx.ellipse(foot.x, foot.y + 1, 12 * size, 4.5 * size, 0, 0, TAU); ctx.fill();
+  // Shadow: shrinks and fades as the unit leaves the ground, spreads as it falls, with a darker core under the feet.
+  const air = Math.min(0.5, (unit.hop || 0) * 0.6), fallen = (unit.fall || 0), lean = fallen * (unit.hurtDir ? unit.hurtDir : -unit.facing) * 10 * size;
+  ctx.fillStyle = `rgba(0,0,0,${0.45 * (1 - air)})`;
+  ctx.beginPath(); ctx.ellipse(foot.x + lean, foot.y + 1, 12 * size * (1 - air * 0.6 + fallen * 0.7), 4.5 * size * (1 - air * 0.5), 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = `rgba(0,0,0,${0.25 * (1 - air) * (1 - fallen)})`;
+  ctx.beginPath(); ctx.ellipse(foot.x, foot.y + 1, 7 * size * (1 - air * 0.6), 2.4 * size, 0, 0, TAU); ctx.fill();
+  if (unit.walking && !FLOATERS.has(unit.type)) drawFootDust(foot, size, unit, now);
   if (unit.elite) {                                                   // a bounty's monster: a gold ring at its feet
     ctx.strokeStyle = `rgba(255,205,80,${0.65 + 0.25 * Math.sin(now / 260)})`; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.ellipse(foot.x, foot.y + 1, Hex.S * 0.66, Hex.S * 0.66 * Hex.K, 0, 0, TAU); ctx.stroke();
@@ -2340,14 +2480,22 @@ function drawUnit(unit, now) {
   ctx.translate(body.dx, body.dy);
   if (body.rot) ctx.rotate(body.rot);
   if (body.sx !== 1 || body.sy !== 1) ctx.scale(body.sx, body.sy);
+  // Struck: the whole figure blazes white for an instant, then a red sting fades out of it.
+  const flash = unit.flash > 0 ? unit.flash : 0, tinted = flash > 0.02 && FILTERS_OK;
+  if (tinted) ctx.filter = flash > 0.55
+    ? `brightness(${1 + (flash - 0.55) * 4.5}) saturate(${1 - (flash - 0.55) * 1.6})`
+    : `sepia(${flash * 0.9}) saturate(${1 + flash * 4}) hue-rotate(-${flash * 40}deg) brightness(${1 + flash * 0.4})`;
   drawFigure(ctx, look, pose);
+  if (tinted) ctx.filter = 'none';
   if (look.custom && look.magic && pose.cast > 0) drawSpellGlow(ctx, 5, (look.top || -40) * 0.55, look.magic, pose.cast, pose.castT);
   ctx.restore();
+
+  if (unit.fall > 0 && unit.alpha > 0) drawDeathWisps(unit, foot, size, now);
 
   if (unit.flash > 0) {                                               // hit flash
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = Math.max(0, unit.alpha) * unit.flash * 0.7;
+    ctx.globalAlpha = Math.max(0, unit.alpha) * unit.flash * (FILTERS_OK ? 0.35 : 0.7);
     const cy = foot.y - lift - 22 * size;
     const glow = ctx.createRadialGradient(foot.x, cy, 2, foot.x, cy, 26 * size);
     glow.addColorStop(0, 'rgba(255,255,255,.9)'); glow.addColorStop(1, 'rgba(255,255,255,0)');
