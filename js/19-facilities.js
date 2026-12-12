@@ -280,6 +280,20 @@ function drawSheet(now) {
     drawIcon(ctx, c.icon, 362, y - 4, 0.7, c.color);
     drawText(c.name, 380, y, { size: 12, color: COLOR.text, weight: 600 });
     drawText(`× ${party.items[id]}`, 602, y, { size: 12, color: '#fff', align: 'right', weight: 800 });
+    if (!c.heal) return;
+    // a healing potion can be drunk between fights by the hero picked above
+    const why = party.items[id] <= 0 ? `No ${c.name}s left. Buy more at the Emporium.` : hero.hp <= 0 ? `${hero.name} has fallen: they get up after the next victory, or a rest in town.`
+      : hero.hp >= hero.maxHp ? `${hero.name} is already at full health.` : null;
+    UI.button({ x: 532, y: y - 14, w: 44, h: 19 }, 'Use', {
+      size: 10, kind: why ? 'normal' : 'primary', enabled: !why,
+      tip: why ? { title: c.name, body: why } : { title: `Give ${hero.name} a ${c.name}`, body: `Heals ${Math.min(c.heal, hero.maxHp - hero.hp)} HP (${hero.hp} → ${Math.min(hero.maxHp, hero.hp + c.heal)} of ${hero.maxHp}).` },
+      onClick: () => {
+        const healed = drinkPotion(hero, id);
+        if (typeof healed !== 'number') { townToast(healed); return; }
+        Sound.play('heal');
+        townToast(`${hero.name} drinks a ${c.name} and recovers ${healed} HP.`);
+      },
+    });
   });
   const buffs = [party.buffs.wellFed && 'Well Fed +4 HP', party.buffs.blessed && 'Blessed +1 armour', SHRINE_BLESSINGS[party.buffs.shrine] && SHRINE_BLESSINGS[party.buffs.shrine].name].filter(Boolean);
   drawText(buffs.length ? buffs.join(' · ') : 'No blessings or meals active', 350, 548, { size: 11, color: buffs.length ? '#7dff9a' : COLOR.faint, weight: 600 });
@@ -571,7 +585,7 @@ const FACILITY_VIEWS = {
         onClick: () => enterDungeon('recall'),
       });
     }
-    drawText('Every floor has a ladder up where you arrive. A Scroll of Recall brings you straight home,', SHOP.contentX, 486, { size: 12, color: COLOR.faint, weight: 500 });
+    drawText('Every floor has stairs up where you arrive. A Scroll of Recall brings you straight home,', SHOP.contentX, 486, { size: 12, color: COLOR.faint, weight: 500 });
     drawText('and the gate can then return you to the spot where you read it.', SHOP.contentX, 503, { size: 12, color: COLOR.faint, weight: 500 });
   },
 };

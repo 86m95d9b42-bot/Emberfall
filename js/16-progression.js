@@ -117,10 +117,27 @@ const ITEMS = {
 };
 
 const CONSUMABLES = {
-  potion:  { name: 'Healing Potion', price: 25, heal: 12, icon: 'potion', color: '#e0414a', text: 'Heals 12 HP. Use it in battle with the Potion command.' },
-  greater: { name: 'Greater Healing Potion', price: 60, heal: 30, icon: 'potion', color: '#b04ad8', text: 'Heals 30 HP. Used automatically on badly hurt heroes.' },
+  potion:  { name: 'Healing Potion', price: 25, heal: 12, icon: 'potion', color: '#e0414a', text: 'Heals 12 HP. In battle use the Potion command; between fights, Use it on the Heroes screen (C).' },
+  greater: { name: 'Greater Healing Potion', price: 60, heal: 30, icon: 'potion', color: '#b04ad8', text: 'Heals 30 HP. Picked in battle for badly hurt heroes; between fights, Use it on the Heroes screen (C).' },
   recall:  { name: 'Scroll of Recall', price: 45, icon: 'scroll', color: '#e8d9a8', text: 'Read it anywhere in the dungeon to return to town.' },
 };
+
+/**
+ * Drink a healing potion outside battle (from the Heroes screen). Fallen heroes can't drink: they get up
+ * after the next victory or a rest in town. Returns the HP healed, or a reason it can't be used.
+ */
+function drinkPotion(hero, kind) {
+  const potion = CONSUMABLES[kind];
+  if (!potion || !potion.heal) return 'That isn\'t a healing potion.';
+  if (!(party.items[kind] > 0)) return `No ${potion.name}s left.`;
+  if (hero.hp <= 0) return `${hero.name} has fallen: a potion won't wake them. They get up after the next victory, or a rest in town.`;
+  if (hero.hp >= hero.maxHp) return `${hero.name} is already at full health.`;
+  const healed = Math.min(potion.heal, hero.maxHp - hero.hp);
+  party.items[kind]--;
+  hero.hp += healed;
+  Save.request();
+  return healed;
+}
 
 const STAT_LABELS = [['dmg', 'dmg'], ['power', 'power'], ['range', 'range'], ['hp', 'HP'], ['armor', 'armor'], ['move', 'move'], ['init', 'initiative'],
   ['leech', 'life per hit'], ['thorns', 'thorns'], ['blazing', 'fire damage']];
@@ -616,20 +633,26 @@ function monstersLeft(depths, test = () => true, p = party) {
 
 const bossAlive = (depth, p = party) => !keepFloors() || !p.floors || !p.floors[depth] || p.floors[depth].entities.some(e => e.kind === 'enemies' && e.boss);
 
-/** The floors the party is on or has been on (at least the first). */
-const knownDepths = (p = party) => Array.from({ length: Math.max(1, Math.min(FINAL_DEPTH, p.deepest)) }, (_, i) => i + 1);
+/**
+ * The floors bounties are about: the deepest the party has reached and the one below it. Once the party
+ * has gone down past a floor, that floor is done with: no bounty is posted for it, and those on the
+ * board are taken down (bounties already taken stay until finished or dropped).
+ */
+const questDepths = (p = party) => { const d = Math.min(FINAL_DEPTH, Math.max(1, p.deepest)); return d < FINAL_DEPTH ? [d, d + 1] : [d]; };
+const floorPassed = (depth, p = party) => depth < Math.max(1, p.deepest);
+/** The floors a "slay" bounty for this monster counts on now. */
+const killDepths = (type, p = party) => questDepths(p).filter(d => monstersAt(d).has(type));
 
 const QUEST_TEMPLATES = [
   { weight: 3, make: p => {                                                       // slay a kind of monster from the floors you know
-    const reach = Math.min(FINAL_DEPTH, Math.max(1, p.deepest) + 1);
-    const types = [...new Set(Array.from({ length: reach }, (_, i) => [...monstersAt(i + 1)]).flat())].filter(t => ENEMY_REWARDS[t]);
+    const types = [...new Set(questDepths(p).map(d => [...monstersAt(d)]).flat())].filter(t => ENEMY_REWARDS[t]);
     const target = pick(types), r = ENEMY_REWARDS[target];
     const count = Math.max(3, Math.round(70 / r.xp) + randInt(0, 2));
-    if (monstersLeft(depthsWith(target, reach), t => t === target, p) < count + 1) return null;
+    if (monstersLeft(killDepths(target, p), t => t === target, p) < count + 1) return null;
     return { kind: 'kill', target, count, reward: Math.round(20 + count * r.gold * 2.5) };
   } },
   { weight: 3, make: p => {                                                       // hunt a named special monster
-    const known = knownDepths(p), depth = known[Math.max(0, known.length - randInt(1, 3))];
+    const depth = pick(questDepths(p));
     const type = pick([...monstersAt(depth)].filter(t => ELITES[t]));
     if (!type) return null;
     const escort = rollEnemyGroup(depth).filter(t => t !== type).slice(0, depth < 3 ? 1 : 2);
@@ -638,8 +661,8 @@ const QUEST_TEMPLATES = [
     p.nextQuestId = (p.nextQuestId || 1) + 1;
     return { kind: 'hunt', id: p.nextQuestId, target: type, depth, name, escort, count: 1, reward: 90 + depth * 30 };
   } },
-  { weight: 2, make: p => {                                                       // thin the ranks on a floor you've been on
-    const known = knownDepths(p), depth = known[Math.max(0, known.length - randInt(1, 3))];
+  { weight: 2, make: p => {                                                       // thin the ranks on the floor you're on or the next
+    const depth = pick(questDepths(p));
     const count = randInt(6, 9) + Math.floor(depth / 2);
     if (monstersLeft([depth], undefined, p) < count + 2) return null;
     return { kind: 'clear', depth, count, reward: 30 + count * (6 + depth * 2) };
@@ -666,7 +689,7 @@ const withArticle = name => `${/^[AEIOU]/.test(name) ? 'An' : 'A'} ${name}`;
 
 /** Where to look, for the line under the title (shorter once taken, where progress shares the line). */
 function questWhere(q, taken = false) {
-  if (q.kind === 'kill') return `Found on ${depthRange(depthsWith(q.target, Math.min(FINAL_DEPTH, Math.max(1, party.deepest) + 1)))}`;
+  if (q.kind === 'kill') { const at = killDepths(q.target); return at.length ? `Found on ${depthRange(at)}` : `Found on ${depthRange(depthsWith(q.target, FINAL_DEPTH))}`; }
   if (q.kind === 'hunt') return `${withArticle(UNIT_TYPES[q.target].name)} on depth ${q.depth}${taken ? '' : ' · drops rare loot'}`;
   if (q.kind === 'boss' && q.depth) return `Guards the stairs on depth ${q.depth}`;
   return '';
@@ -694,14 +717,20 @@ const questKey = q => `${q.kind}:${q.target || ''}:${q.depth || ''}`;
  * Asks for no spare monsters (posting asks for one or two), so a bounty doesn't come and go between visits.
  */
 function questPossible(q, p = party) {
+  if (q.depth && floorPassed(q.depth, p)) return false;                           // a floor the party has gone past
   if (q.kind === 'kill') {
-    const reach = Math.min(FINAL_DEPTH, Math.max(1, p.deepest) + 1);
-    return monstersLeft(depthsWith(q.target, reach), t => t === q.target, p) >= q.count;
+    const at = killDepths(q.target, p);
+    return at.length > 0 && monstersLeft(at, t => t === q.target, p) >= q.count;
   }
   if (q.kind === 'clear') return monstersLeft([q.depth], undefined, p) >= q.count;
   if (q.kind === 'boss') return !q.depth || bossAlive(q.depth, p);
   if (q.kind === 'depth') return q.count > p.deepest && q.count <= FINAL_DEPTH;
   return true;                                                                    // hunts bring their own monster; chests are always possible
+}
+
+/** Take down bounties on the board that are about floors the party has gone past (or can't be done any more). */
+function dropStaleOffers(p = party) {
+  if (p && Array.isArray(p.offers)) p.offers = p.offers.filter(q => questPossible(q, p));
 }
 
 function refillOffers() {

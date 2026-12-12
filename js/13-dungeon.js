@@ -30,7 +30,9 @@ function applyMapSize(key) {
   return MAP_SIZES[key] ? key : 'small';
 }
 
-const MAP = Object.freeze({ FLOOR: 0, WALL: 1, MOSSY: 2, DARK: 3, LOCKED: 4, SECRET: 5, DOOR: 6, GATE: 7, PILLAR: 8 });
+const MAP = Object.freeze({ FLOOR: 0, WALL: 1, MOSSY: 2, DARK: 3, LOCKED: 4, SECRET: 5, DOOR: 6, GATE: 7, PILLAR: 8, STAIRS_DOWN: 9, STAIRS_UP: 10 });
+/** The stairs are solid blocks set into the rock, open on one side only: step into that side to take them. */
+const isStairsTile = t => t === MAP.STAIRS_DOWN || t === MAP.STAIRS_UP;
 const STEP = [[1, 0], [0, 1], [-1, 0], [0, -1]];          // east, south, west, north (y grows downward)
 const MOVE_OFFSET = { forward: 0, strafeRight: 1, back: 2, strafeLeft: 3 };
 
@@ -163,6 +165,7 @@ function generateFloor(depth) {
       depth, theme: theme.id, grid, rooms, entities: [], explored: new Uint8Array(n * n), keys: new Set(),
       spotted: new Set(), overlay: null, doors: new Map(), pillars: [], lockOrder: [], attempts: attempt,
     };
+    if (!placeStairs(floor)) continue;
     placePillars(floor);
     placeDoors(floor);
     decorateWalls(grid, depth, theme);
@@ -274,6 +277,76 @@ function trimDeadEnds(grid, share) {
 }
 
 /**
+ * Every place a stairs block can go: a wall square with open floor on one side (its landing) and rock
+ * everywhere else around it: to its left and right, behind it, and behind it on both diagonals. Either the end of a hallway (the dead end itself becomes the block) or a
+ * niche in a room's wall. `dir` is the way from the block to its landing.
+ */
+function stairSpots(floor) {
+  const { grid, rooms } = floor, n = DUNGEON.size, out = [];
+  const rock = (x, y) => !inMap(x, y) || grid[y][x] === MAP.WALL;
+  const fits = (x, y, d) => {
+    if (!(x > 0 && y > 0 && x < n - 1 && y < n - 1) || ![0, 1, 2, 3].every(k => k === d || rock(x + STEP[k][0], y + STEP[k][1]))) return false;
+    const [bx, by] = STEP[(d + 2) % 4];                                         // the corners behind it
+    return [1, 3].every(k => rock(x + bx + STEP[(d + k) % 4][0], y + by + STEP[(d + k) % 4][1]));
+  };
+  for (let y = 1; y < n - 1; y++) for (let x = 1; x < n - 1; x++) {
+    if (grid[y][x] !== MAP.FLOOR || roomAt(floor, x, y) || floorNeighbors(grid, x, y) !== 1) continue;
+    const d = STEP.findIndex(([dx, dy]) => grid[y + dy][x + dx] === MAP.FLOOR), landing = { x: x + STEP[d][0], y: y + STEP[d][1] };
+    if (fits(x, y, d) && floorNeighbors(grid, landing.x, landing.y) >= 2) out.push({ x, y, dir: d, landing, where: 'hall' });
+  }
+  for (const room of rooms) {
+    const edge = [];
+    for (let x = room.x; x < room.x + room.w; x++) edge.push([x, room.y - 1, 1], [x, room.y + room.h, 3]);
+    for (let y = room.y; y < room.y + room.h; y++) edge.push([room.x - 1, y, 0], [room.x + room.w, y, 2]);
+    for (const [x, y, d] of edge) if (rock(x, y) && fits(x, y, d)) out.push({ x, y, dir: d, landing: { x: x + STEP[d][0], y: y + STEP[d][1] }, where: 'room', room });
+  }
+  return out;
+}
+
+/**
+ * Set the stairs up (where the party arrives) and, above the bottom floor, the stairs down far from them.
+ * Each may be in a room's wall or at the end of a hallway. Returns false if the floor has no room for them.
+ */
+function placeStairs(floor) {
+  const { grid, depth } = floor, spots = stairSpots(floor);
+  if (!spots.length) return false;
+  const byPlace = list => { const rooms = list.filter(s => s.where === 'room'), halls = list.filter(s => s.where === 'hall'); return rooms.length && halls.length ? (Math.random() < 0.5 ? rooms : halls) : list; };
+  const up = pick(byPlace(spots));
+  floor.start = { ...up.landing };
+  if (up.room) floor.rooms = [up.room, ...floor.rooms.filter(r => r !== up.room)];   // the room the party arrives in comes first
+  grid[up.y][up.x] = MAP.STAIRS_UP;
+  floor.entities.push({ kind: 'exit', x: up.x, y: up.y, rx: up.x, ry: up.y, landing: { ...up.landing }, dir: up.dir });
+  if (isFinalDepth(depth)) return true;                                       // the bottom floor: no way further down
+  const dist = distancesFrom(grid, floor.start);
+  const far = stairSpots(floor).filter(s => dist[cellKey(s.landing)] > 0                       // looked for again: never beside the stairs up
+    && !(s.landing.x === up.landing.x && s.landing.y === up.landing.y) && !(s.x === up.landing.x && s.y === up.landing.y))
+    .sort((a, b) => dist[cellKey(b.landing)] - dist[cellKey(a.landing)]);
+  if (!far.length) return false;
+  const down = pick(byPlace(far.slice(0, Math.max(3, Math.ceil(far.length / 4)))));
+  if (dist[cellKey(down.landing)] < 8) return false;
+  grid[down.y][down.x] = MAP.STAIRS_DOWN;
+  floor.entities.push({ kind: 'stairs', x: down.x, y: down.y, rx: down.x, ry: down.y, landing: { ...down.landing }, dir: down.dir });
+  return true;
+}
+
+/** Is a stairs block walled in: rock left, right, behind and on both corners behind, its landing open floor? */
+function stairsEnclosed(grid, e) {
+  const solid = (x, y) => !inMap(x, y) || isWallTile(grid[y][x]), d = e.dir, [bx, by] = STEP[(d + 2) % 4];
+  if (!isStairsTile(grid[e.y][e.x]) || !inMap(e.landing.x, e.landing.y) || isWallTile(grid[e.landing.y][e.landing.x])) return false;
+  return [1, 2, 3].every(k => solid(e.x + STEP[(d + k) % 4][0], e.y + STEP[(d + k) % 4][1]))
+    && [1, 3].every(k => solid(e.x + bx + STEP[(d + k) % 4][0], e.y + by + STEP[(d + k) % 4][1]));
+}
+
+/** Is (x, y) next to a stairs block, side by side or at a corner? (Its walls must stay solid.) */
+function besideStairs(grid, x, y) {
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && inMap(x + dx, y + dy) && isStairsTile(grid[y + dy][x + dx])) return true;
+  return false;
+}
+
+/** The stairs entity for a stairs block's landing, or the stairs themselves (`kind` 'stairs' or 'exit'). */
+const stairsOf = (floor, kind) => floor.entities.find(e => e.kind === kind) || null;
+
+/**
  * Pillars: four columns in the middle of larger rooms (the room's edge stays free, so they never
  * block a route). Here and there the thin wall between two corridors is opened up instead: a barred
  * window, a heap of rubble where it caved in, or a crumbled arch. You can see through these into the
@@ -290,7 +363,7 @@ function placePillars(floor) {
   }
   const n = DUNGEON.size;
   for (let y = 2; y < n - 2; y++) for (let x = 2; x < n - 2; x++) {
-    if (grid[y][x] !== MAP.WALL || Math.random() > 0.08) continue;
+    if (grid[y][x] !== MAP.WALL || Math.random() > 0.08 || besideStairs(grid, x, y)) continue;
     const across = [[x - 1, y, x + 1, y, x, y - 1, x, y + 1], [x, y - 1, x, y + 1, x - 1, y, x + 1, y]].findIndex(([ax, ay, bx, by, cx, cy, dx, dy]) =>
       grid[ay][ax] === MAP.FLOOR && grid[by][bx] === MAP.FLOOR && grid[cy][cx] === MAP.WALL && grid[dy][dx] === MAP.WALL
       && !roomAt(floor, ax, ay) && !roomAt(floor, bx, by));
@@ -351,7 +424,7 @@ function placeDoors(floor) {
   const touchesDoor = (x, y) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && floor.doors.has(cellKey({ x: x + dx, y: y + dy }))) return true; return false; };
   for (const room of rooms) for (const o of roomOpenings(grid, room)) if (!floor.doors.has(cellKey(o)) && !touchesDoor(o.x, o.y)) addDoor(o.x, o.y, room);
   const nearDoor = (x, y) => { for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (inMap(x + dx, y + dy) && grid[y + dy][x + dx] === MAP.DOOR) return true; return false; };
-  const start = roomCenter(rooms[0]);
+  const start = floor.start || roomCenter(rooms[0]);
   const cells = [];
   for (let y = 1; y < n - 1; y++) for (let x = 1; x < n - 1; x++) {
     if (grid[y][x] !== MAP.FLOOR || roomAt(floor, x, y)) continue;
@@ -434,12 +507,12 @@ const KEY_COLORS = {
  */
 function populateFloor(floor) {
   const { depth, rooms, grid } = floor;
-  const start = roomCenter(rooms[0]);
-  floor.start = start;
+  const start = floor.start;
   let dist = distancesFrom(grid, start, structural);
   const others = rooms.slice(1).sort((a, b) => dist[cellKey(roomCenter(b))] - dist[cellKey(roomCenter(a))]);
 
   const taken = new Set([cellKey(start)]);
+  for (const e of floor.entities) taken.add(cellKey(e));
   const place = entity => { taken.add(cellKey(entity)); floor.entities.push({ ...entity, rx: entity.x, ry: entity.y }); return entity; };
   const freeCellIn = room => {
     for (let i = 0; i < 40; i++) {
@@ -449,11 +522,10 @@ function populateFloor(floor) {
     return null;
   };
 
-  const stairsRoom = others[0];
-  const stairs = roomCenter(stairsRoom);
-  const bossType = bossTypeFor(depth), final = isFinalDepth(depth);
-  if (final) taken.add(cellKey(stairs));                  // the bottom floor: the Ember King's throne room, no way down
-  else place({ kind: 'stairs', ...stairs });
+  // The boss stands on the landing in front of the stairs down; on the bottom floor, in the throne room.
+  const bossType = bossTypeFor(depth), final = isFinalDepth(depth), down = stairsOf(floor, 'stairs');
+  const stairs = final || !down ? roomCenter(others[0]) : { ...down.landing };
+  taken.add(cellKey(stairs));
   floor.entities.push({ kind: 'enemies', boss: true, final, bossType, enemies: bossEscort(depth, bossType), ...stairs, rx: stairs.x, ry: stairs.y });
 
   const vault = makeVault(floor, others.slice(1), start);
@@ -462,7 +534,7 @@ function populateFloor(floor) {
   // Secret stashes first (so a key never ends up sealed away), then the locks and what opens them.
   dist = distancesFrom(grid, start, structural);
   let secrets = 0;
-  for (const end of deadEndsOf(floor).filter(e => dist[cellKey(e)] > 6)) {
+  for (const end of deadEndsOf(floor).filter(e => dist[cellKey(e)] > 6 && !taken.has(cellKey(e)))) {
     if (secrets >= 2 || Math.random() < 0.6) continue;
     const [dx, dy] = STEP.find(([dx, dy]) => structural(grid[end.y + dy][end.x + dx]));
     const seal = { x: end.x + dx, y: end.y + dy };
@@ -475,7 +547,7 @@ function populateFloor(floor) {
   for (let tries = 0; tries < 300; tries++) {                                   // a secret shortcut
     const x = randInt(2, DUNGEON.size - 3), y = randInt(2, DUNGEON.size - 3);
     if (![MAP.WALL, MAP.MOSSY, MAP.DARK].includes(grid[y][x])) continue;
-    if (STEP.some(([dx, dy]) => floor.doors.has(cellKey({ x: x + dx, y: y + dy })))) continue;
+    if (STEP.some(([dx, dy]) => floor.doors.has(cellKey({ x: x + dx, y: y + dy }))) || besideStairs(grid, x, y)) continue;   // never a hole in a stairs block's walls
     const pair = [[x - 1, y, x + 1, y], [x, y - 1, x, y + 1]].find(([ax, ay, bx, by]) =>
       grid[ay][ax] === MAP.FLOOR && grid[by][bx] === MAP.FLOOR && !roomAt(floor, ax, ay) && !roomAt(floor, bx, by)
       && dist[cellKey({ x: ax, y: ay })] >= 0 && dist[cellKey({ x: bx, y: by })] >= 0
@@ -701,12 +773,14 @@ function verifyFloor(floor) {
     }
   }
   for (const e of floor.entities) {
-    const ok = BLOCKING.includes(e.kind)
+    const ok = e.landing ? dist[cellKey(e.landing)] >= 0
+      : BLOCKING.includes(e.kind)
       ? STEP.some(([dx, dy]) => inMap(e.x + dx, e.y + dy) && dist[cellKey({ x: e.x + dx, y: e.y + dy })] >= 0)
       : dist[cellKey(e)] >= 0;
     if (!ok) problems.push(`${e.kind}${e.color ? ' ' + e.color : ''} at ${e.x},${e.y} can't be reached`);
   }
   for (const d of floor.doors.values()) if (!doorOpen(d.x, d.y) || dist[cellKey(d)] < 0) problems.push(`${d.kind} door at ${d.x},${d.y} can't be opened`);
+  for (const e of floor.entities) if (e.landing && !stairsEnclosed(grid, e)) problems.push(`${e.kind === 'exit' ? 'stairs up' : 'stairs down'} at ${e.x},${e.y} aren't walled in`);
   for (const d of floor.doors.values()) if (doorsTouching(floor, d.x, d.y)) problems.push(`door at ${d.x},${d.y} is right next to another door`);
   for (const d of floor.doors.values()) {
     const sides = d.axis === 'x' ? [[0, -1], [0, 1]] : d.axis === 'y' ? [[-1, 0], [1, 0]] : null;
@@ -802,7 +876,7 @@ const withoutSprite = ({ sprite, ...rest }) => rest;
 /** A floor as plain data for the save. */
 function packFloor(f) {
   return {
-    depth: f.depth, theme: f.theme, grid: f.grid.map(row => row.join('')), rooms: f.rooms, start: f.start,
+    depth: f.depth, theme: f.theme, grid: f.grid.map(row => row.map(v => String.fromCharCode(48 + v)).join('')), rooms: f.rooms, start: f.start,
     entities: f.entities.map(withoutSprite), explored: Array.from(f.explored).join(''), keys: [...f.keys], spotted: [...f.spotted],
     doors: [...f.doors.values()].map(({ x, y, kind, color, gate, vault, axis, open }) => ({ x, y, kind, color, gate, vault, axis, open })),
     pillars: f.pillars.map(withoutSprite), lockOrder: f.lockOrder, blocked: [...(f.blocked || [])], visited: !!f.visited,
@@ -815,8 +889,8 @@ function unpackFloor(depth, s) {
   if (!s || typeof s !== 'object' || s.depth !== depth || s.theme !== themeFor(depth).id) return null;
   if (!Array.isArray(s.grid) || s.grid.length !== n || !Array.isArray(s.doors) || !Array.isArray(s.entities)
     || typeof s.explored !== 'string' || s.explored.length !== n * n || !s.start || !inMap(s.start.x, s.start.y)) return null;
-  const grid = s.grid.map(row => Array.from(String(row), Number));
-  if (grid.some(row => row.length !== n || row.some(v => !(v >= 0 && v <= MAP.PILLAR)))) return null;
+  const grid = s.grid.map(row => Array.from(String(row), c => c.charCodeAt(0) - 48));     // one character a square: '0'–'9', then ':' and ';'
+  if (grid.some(row => row.length !== n || row.some(v => !(v >= 0 && v <= MAP.STAIRS_UP)))) return null;
   return {
     depth, theme: s.theme, grid, rooms: Array.isArray(s.rooms) ? s.rooms : [], start: { x: s.start.x, y: s.start.y },
     entities: s.entities.filter(e => e && typeof e === 'object' && typeof e.kind === 'string' && inMap(e.x, e.y)).map(withoutSprite),   // older saves kept it
@@ -845,26 +919,26 @@ const freeCell = (x, y) => inMap(x, y) && !isSolid(x, y)
 /**
  * Arrive on a floor: at its start, or at `at` ({ x, y, dir }), the spot where a Scroll of Recall was read
  * (or, with `climbed`, the stairs down the party just came back up; with `resumed`, where it was when the game closed).
- * Every floor has a ladder at its start: on depth 1 it leads home, deeper it climbs to the floor above.
+ * Every floor has stairs up where the party arrives: on depth 1 they lead home, deeper to the floor above.
+ * (Floors saved before the stairs were blocks have a ladder at the start instead.)
  */
 function enterFloor(depth, at = null, climbed = false, { floor = null, resumed = false } = {}) {
   if (floor && keepFloors()) (party.floors || (party.floors = {}))[depth] = floor;
   dungeon = floor || floorFor(depth);                                         // floor: a saved "New each visit" floor, when continuing
   dungeon.overlay = null;
   for (const e of dungeon.entities) { e.rx = e.x; e.ry = e.y; }
-  const back = !!dungeon.visited || dungeon.entities.some(e => e.kind === 'exit');   // a kept floor the party has been on before
+  const exit = stairsOf(dungeon, 'exit');
+  const back = !!dungeon.visited || (!!exit && !exit.landing);                // a kept floor the party has been on before
   dungeon.visited = true;
-  {
-    const { x, y } = dungeon.start;
-    if (!dungeon.entities.some(e => e.kind === 'exit')) dungeon.entities.unshift({ kind: 'exit', x, y, rx: x, ry: y });   // the ladder home / up
-  }
+  if (!exit) { const { x, y } = dungeon.start; dungeon.entities.unshift({ kind: 'exit', x, y, rx: x, ry: y }); }   // an old floor: the ladder home / up
   const recalled = !!at && freeCell(at.x, at.y);
   const { x, y } = recalled ? at : dungeon.start;
   const open = Math.max(0, STEP.findIndex(([dx, dy]) => !isSolid(x + dx, y + dy)));   // face an open side
-  const dir = recalled && Number.isInteger(at.dir) && at.dir >= 0 && at.dir < 4 ? at.dir : open;
+  const away = exit && exit.landing && exit.landing.x === x && exit.landing.y === y ? exit.dir : open;   // arriving: step off the stairs, facing away
+  const dir = recalled && Number.isInteger(at.dir) && at.dir >= 0 && at.dir < 4 ? at.dir : away;
   explorer = { x, y, dir, angle: dir * Math.PI / 2, anim: null, queued: null, transition: null, message: null, bump: 0 };
   syncHuntsOn(dungeon);                                                       // a bounty's special monster waits here
-  party.deepest = Math.max(party.deepest, depth);
+  if (depth > party.deepest) { party.deepest = depth; dropStaleOffers(); }   // a new depth: bounties for the floors above come down
   revealAround();
   screen = 'explore';
   Tutorial.trigger('explore');
@@ -872,9 +946,9 @@ function enterFloor(depth, at = null, climbed = false, { floor = null, resumed =
   const first = depth === 1 || themeFor(depth - 1).id !== theme.id;
   const hunt = huntHere(depth), huntNote = hunt ? ` ${hunt.name} lurks somewhere on this floor.` : '';
   if (recalled && resumed) showMessage(`Depth ${depth}. The party picks up where it left off.${huntNote}`, hunt ? 5200 : 3800);
-  else if (recalled && climbed) showMessage(`The party climbs back up to depth ${depth}, at the foot of the stairs down.${huntNote}`, hunt ? 5200 : 3800);
+  else if (recalled && climbed) showMessage(`The party climbs back up to depth ${depth}, at the top of the stairs down.${huntNote}`, hunt ? 5200 : 3800);
   else if (recalled) showMessage(`Depth ${depth}. The party steps out where the scroll was read.${huntNote}`, hunt ? 5200 : 3800);
-  else if (back) showMessage(`Depth ${depth}, just as the party left it. ${depth === 1 ? 'The ladder home is here.' : `The ladder up to depth ${depth - 1} is here.`}${huntNote}`, hunt ? 5200 : 3800);
+  else if (back) showMessage(`Depth ${depth}, just as the party left it. ${upNote(depth)}${huntNote}`, hunt ? 5200 : 3800);
   else showMessage((depth === 1 ? 'The party enters the dungeon. Find the stairs down.'
     : isFinalDepth(depth) ? `Depth ${depth}, the bottom of the dungeon. The Ember King waits in his throne room.`
     : first ? `Depth ${depth}: ${theme.name}.` : `Depth ${depth}.`) + huntNote,
@@ -915,6 +989,8 @@ function exploreCommand(command) {
     else if (tile === MAP.LOCKED) tryUnlock(nx, ny);
     else if (tile === MAP.GATE) { explorer.bump = 1; Sound.play('bump'); showMessage('An iron portcullis blocks the way. A lever somewhere on this floor raises it.'); Tutorial.trigger('locked'); }
     else if (tile === MAP.PILLAR && wallGapAt(dungeon, nx, ny)) { explorer.bump = 1; Sound.play('bump'); showMessage(WALL_GAP_BUMP[wallGapAt(dungeon, nx, ny).kind]); }
+    else if (tile === MAP.STAIRS_DOWN) takeStairsDown();
+    else if (tile === MAP.STAIRS_UP) stepOntoStairsUp(nx, ny);
     else { explorer.bump = 1; Sound.play('bump'); }
     return null;
   }
@@ -931,6 +1007,35 @@ function exploreCommand(command) {
   const surface = dungeon.theme === 'flooded' && Math.random() < 0.5 ? 'splash' : FLOOR_SOUND[floorKind] || 'stone';
   Sound.play('step', { surface }); Sound.play('step', { surface, delay: 0.11, soft: true });
   return animateExplorer(from.x, from.y, explorer.angle, 190, finishStep);
+}
+
+/** Down the stairs: the boss on their landing has to be beaten first, so stepping in is enough. */
+function takeStairsDown() {
+  explorer.bump = 0.4;
+  Sound.play('stairs');
+  enterFloor(dungeon.depth + 1);
+}
+
+/** What the stairs up lead to, for messages. */
+const upNote = depth => (depth === 1 ? 'The stairs up lead home.' : `The stairs up lead to depth ${depth - 1}.`);
+
+/**
+ * Stepping into the stairs up asks first (they're right behind the party when it arrives, so a step
+ * back shouldn't send it home): step in again within a few seconds to climb.
+ */
+function stepOntoStairsUp(x, y) {
+  const now = performance.now(), ask = explorer.stairsAsk;
+  if (ask && ask.x === x && ask.y === y && now < ask.until) { explorer.stairsAsk = null; climbStairs(); return; }
+  explorer.stairsAsk = { x, y, until: now + 4000 };
+  explorer.bump = 0.5; Sound.play('bump');
+  showMessage(dungeon.depth === 1 ? 'The stairs up to Emberfall. Step in again to climb home (or press T).'
+    : `The stairs up to depth ${dungeon.depth - 1}. Step in again to climb (or press T).`, 4000);
+}
+
+/** Up the stairs: home from depth 1, otherwise to the floor above. */
+function climbStairs() {
+  if (dungeon.depth > 1) climbUp();
+  else returnToTown('The party climbs the stairs back into the evening air of Emberfall.');
 }
 
 function openSecret(x, y) {
@@ -1116,7 +1221,7 @@ function finishStep() {
       enterFloor(dungeon.depth + 1);
       return null;
     } else if (e.kind === 'exit') {
-      notes.push(dungeon.depth === 1 ? 'The ladder home. Press T to climb back to Emberfall.' : `A ladder up to depth ${dungeon.depth - 1}. Press T to climb.`);
+      notes.push(dungeon.depth === 1 ? 'The ladder home. Press T to climb back to Emberfall.' : `A ladder up to depth ${dungeon.depth - 1}. Press T to climb.`);   // floors saved before the stairs up
     }
   }
   const seen = searchAround();
@@ -1376,28 +1481,28 @@ function rescueParty() {
   returnToTown(`Rescuers dragged the party home. ${lost} gold was lost on the way.`);
 }
 
-const onLadder = () => dungeon.entities.some(e => e.kind === 'exit' && e.x === explorer.x && e.y === explorer.y);
+/** Is the party at the way up: on the landing of the stairs up (or on an old floor's ladder)? */
+const onLadder = () => dungeon.entities.some(e => e.kind === 'exit' && (e.landing ? e.landing.x === explorer.x && e.landing.y === explorer.y : e.x === explorer.x && e.y === explorer.y));
 
-/** Climb up a floor: arrive on the floor above at its stairs down (or its start, if the stairs are blocked). */
+/** Climb up a floor: arrive on the floor above at the top of its stairs down, facing away (or at its start, if the way is blocked). */
 function climbUp() {
   tidyFloor();
   const above = floorFor(dungeon.depth - 1);
   const stairs = above.entities.find(e => e.kind === 'stairs');
   Sound.play('stairs');
-  enterFloor(above.depth, stairs ? { x: stairs.x, y: stairs.y } : null, true);
+  enterFloor(above.depth, !stairs ? null : stairs.landing ? { ...stairs.landing, dir: stairs.dir } : { x: stairs.x, y: stairs.y }, true);
 }
 
-/** Climb the ladder if standing on it (home from depth 1, up a floor deeper), otherwise read a Scroll of Recall. */
+/** Climb the stairs up if standing at them (home from depth 1, up a floor deeper), otherwise read a Scroll of Recall. */
 function leaveDungeon() {
   if (screen !== 'explore' || explorer.transition) return;
-  if (onLadder() && dungeon.depth > 1) climbUp();
-  else if (onLadder()) returnToTown('The party climbs back into the evening air of Emberfall.');
+  if (onLadder()) climbStairs();
   else if (party.items.recall > 0) {
     party.items.recall--;
     party.recallPoint = { depth: dungeon.depth, x: explorer.x, y: explorer.y, dir: explorer.dir };   // the gate can send the party back here
     returnToTown('The scroll flares, and the party stands in the town square. The gate can return you to where you read it.');
-  } else showMessage(dungeon.depth === 1 ? 'No Scroll of Recall. Walk back to the ladder where you arrived.'
-    : 'No Scroll of Recall. Walk back to the ladder where you arrived to climb up a floor.');
+  } else showMessage(dungeon.depth === 1 ? 'No Scroll of Recall. Walk back to the stairs up where you arrived.'
+    : 'No Scroll of Recall. Walk back to the stairs up where you arrived to climb a floor.');
 }
 
 /** Mark cells within a few steps that are in line of sight. */

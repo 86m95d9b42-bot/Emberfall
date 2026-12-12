@@ -1,4 +1,4 @@
 {
-  "version": "1.3.4",
-  "notes": "Fountains and chests now sit firmly on the floor, with a contact shadow where they meet the ground, instead of seeming to float."
+  "version": "1.3.14",
+  "notes": "Guild bounties now keep up with you: they are only ever about the deepest floor you've reached and the one below it, and as soon as you reach a new depth, the bounties on the board for the floors above are taken down. Bounties you've already taken stay until you finish or drop them."
 }

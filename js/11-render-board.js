@@ -1860,11 +1860,11 @@ const textureAverage = tex => {
 const toneFor = (rgb, target, lo, hi) => clamp(Math.pow(target / Math.max(1, rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11), 0.6), lo, hi);
 
 /** A 64 × 64 texture as a canvas, each channel multiplied by `mult`. */
-function textureCanvas(tex, mult) {
+function textureCanvas(tex, mult, size = 64) {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 64;
-  const g = canvas.getContext('2d'), img = g.createImageData(64, 64);
-  for (let p = 0, i = 0; p < 64 * 64; p++, i += 3) {
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext('2d'), img = g.createImageData(size, size);
+  for (let p = 0, i = 0; p < size * size; p++, i += 3) {
     img.data[p * 4] = tex[i] * mult[0]; img.data[p * 4 + 1] = tex[i + 1] * mult[1]; img.data[p * 4 + 2] = tex[i + 2] * mult[2];
     img.data[p * 4 + 3] = 255;
   }
@@ -1894,13 +1894,15 @@ function battleLook() {
   const floorAvg = textureAverage(floorTex), wallAvg = textureAverage(wallTex);
   const floorK = toneFor(floorAvg, 78, 0.45, 1.15), wallK = toneFor(wallAvg, 60, 0.42, 1.1);
   const floorMult = theme.light.map(l => l * floorK), wallMult = theme.light.map(l => l * wallK);
-  const floorCanvas = textureCanvas(floorTex, floorMult), wallCanvas = textureCanvas(wallTex, wallMult);
+  const floorCanvas = floorTex.hi ? textureCanvas(floorTex.hi, floorMult, HI_RES) : textureCanvas(floorTex, floorMult);
+  const wallCanvas = wallTex.hi ? textureCanvas(wallTex.hi, wallMult, HI_RES) : textureCanvas(wallTex, wallMult);
+  const fk = floorCanvas.width / 64, wk = wallCanvas.width / 64;      // detailed textures are larger: scale them back to the same size
   return (battle.look = BATTLE_LOOKS[key] = {
-    floor: texturePattern(floorCanvas, 1, BOARD.squash),             // laid flat, like the hex tops
+    floor: texturePattern(floorCanvas, 1 / fk, BOARD.squash / fk),             // laid flat, like the hex tops
     floorRgb: floorAvg.map((v, k) => v * floorMult[k]),
-    wall: texturePattern(wallCanvas, 0.5, 0.5),                       // battle walls are short, so smaller blocks
+    wall: texturePattern(wallCanvas, 0.5 / wk, 0.5 / wk),                       // battle walls are short, so smaller blocks
     wallRgb: wallAvg.map((v, k) => v * wallMult[k]),
-    wallTop: texturePattern(wallCanvas, 0.75, 0.75 * BOARD.squash),
+    wallTop: texturePattern(wallCanvas, 0.75 / wk, 0.75 * BOARD.squash / wk),
     moss: theme.moss > 0.05,
     textures, wallMult, styleId, decor: {},
   });
@@ -1941,18 +1943,18 @@ function battleDecor(cell) {
 function battleDecorArt(look, decor, frame) {
   const key = `${decor.id}:${decor.v}:${frame}`;
   if (look.decor[key]) return look.decor[key];
-  const { tex, glow } = decoratedTexture(look.textures, MAP.WALL, decor, frame);
+  const { tex, glow, size } = decoratedTexture(look.textures, MAP.WALL, decor, frame);
   let shine = null;
   if (glow) {
     shine = document.createElement('canvas');
-    shine.width = shine.height = 64;
-    const g = shine.getContext('2d'), img = g.createImageData(64, 64);
-    for (let p = 0; p < 64 * 64; p++) {
+    shine.width = shine.height = size;
+    const g = shine.getContext('2d'), img = g.createImageData(size, size);
+    for (let p = 0; p < size * size; p++) {
       img.data[p * 4] = tex[p * 3]; img.data[p * 4 + 1] = tex[p * 3 + 1]; img.data[p * 4 + 2] = tex[p * 3 + 2]; img.data[p * 4 + 3] = glow[p];
     }
     g.putImageData(img, 0, 0);
   }
-  return (look.decor[key] = { face: textureCanvas(tex, look.wallMult), shine });
+  return (look.decor[key] = { face: textureCanvas(tex, look.wallMult, size), shine, crop: DECOR_CROP.map(v => v * size / 64) });
 }
 
 const decorFrame = (decor, now) => (Math.floor(now / 110) + decor.phase) % (WALL_DECOR[decor.id].frames || 1);
@@ -2223,9 +2225,9 @@ function drawWall(cell, now) {
     const art = decor && i === 1 && battleDecorArt(look, decor, decorFrame(decor, now));
     if (art) {                                                            // the front face, with its decoration
       const left = v[2][0], top = v[2][1] - height, w = v[1][0] - v[2][0];
-      ctx.drawImage(art.face, ...DECOR_CROP, left, top, w, height);
+      ctx.drawImage(art.face, ...art.crop, left, top, w, height);
       ctx.fillStyle = `rgba(0,0,0,${1 - faceShade[i]})`; ctx.fill();
-      if (art.shine) ctx.drawImage(art.shine, ...DECOR_CROP, left, top, w, height);      // flames and runes shine through the shade
+      if (art.shine) ctx.drawImage(art.shine, ...art.crop, left, top, w, height);      // flames and runes shine through the shade
     } else if (look) {                                                    // the floor's wall texture, shaded per face
       ctx.fillStyle = look.wall; ctx.fill();
       ctx.fillStyle = `rgba(0,0,0,${1 - faceShade[i]})`; ctx.fill();

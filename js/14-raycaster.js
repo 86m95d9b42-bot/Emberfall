@@ -7,6 +7,7 @@
    ========================================================================= */
 
 const Ray = { w: 352, h: 264, fov: 0.66, ready: false };
+const NEAR_DETAIL = 2.6, NEAR_WALL_PX = 90;   // closer than this (squares away / px tall) surfaces use their detailed twins
 const SPRITE_PX_PER_CELL = 140;
 
 const torchLight = d => Math.max(0.035, Math.min(1.15, 1.55 / (1 + 0.1 * d * d)));
@@ -161,15 +162,6 @@ function splitLockedTexture(plate) {
   });
 }
 
-/** A portcullis: iron bars with gaps you can see through, and spikes along the bottom. */
-function thinGateTexture() {
-  return makeTexture((x, y) => {
-    const bar = x % 9 < 3, cross = y % 14 < 3 && y < 58;
-    if (bar || cross) { const k = 0.65 + (x % 9) * 0.14; return [96, 98, 110].map(c => c * k); }
-    if (y >= 58 && x % 9 === 4) return [120, 120, 130];                                              // spike tips
-    return CLEAR;
-  });
-}
 
 /** The stone beside a door, with the groove the door slides in. */
 function jambTexture(wall) {
@@ -184,7 +176,7 @@ function jambTexture(wall) {
 function doorTextures(textures) {
   if (!textures.split) {
     textures.split = splitDoorTexture();
-    textures.gate = thinGateTexture();
+    textures.gate = panelTexture(null, 704, paintPortcullis);
     textures.jamb = jambTexture(textures[MAP.WALL]);
     textures.splitLocks = {};
   }
@@ -213,78 +205,305 @@ function doorCrossing(door, px, py, rdx, rdy, mx, my) {
 const texel = (tex, x, y) => { const i = (y * 64 + x) * 3; return [tex[i], tex[i + 1], tex[i + 2]]; };
 const averageRgb = tex => { const s = [0, 0, 0]; for (let i = 0; i < tex.length; i += 3) { s[0] += tex[i]; s[1] += tex[i + 1]; s[2] += tex[i + 2]; } return s.map(v => v / (tex.length / 3)); };
 
-/** A small arched window in the wall, framed in dressed stone, with iron bars across it. */
-function barredWindowTexture(wall) {
-  return makeTexture((x, y) => {
-    const stone = texel(wall, x, y);
-    if (inArch(x, y, 32, 18, 12, 44)) {
-      const bx = (x - 14) % 8;
-      if (bx >= 0 && bx < 2 && x > 14 && x < 50) return scaleRgb(IRON, 0.85 + bx * 0.35);                 // upright bars
-      if (y === 28 || y === 29) return scaleRgb(IRON, y === 28 ? 1.15 : 0.75);                             // crossbar
-      return CLEAR;
-    }
-    if (inArch(x, y, 32, 23, 7, 49)) {                                                                       // the stone frame and sill
-      const edge = archDepth(x, y, 32, 23, 7, 49) < 1.2 || inArch(x, y, 32, 19, 11, 45);
-      return scaleRgb(mixRgb(stone, [150, 144, 150], 0.25), edge ? 0.55 : y > 44 ? 0.95 : 1.12);
-    }
-    return stone;
-  });
+/* ---- the see-through panels, painted in fine detail ----
+   Each is painted at HI_RES on a canvas: what is left transparent becomes CLEAR (you see what lies
+   beyond). The panel used up close is that fine one; further off a half-size copy is used, so thin
+   bars don't shimmer. Built once per floor style, from the floor's own wall stone. */
+
+/** The floor's wall stone as a HI_RES canvas, to paint the panels over. */
+function wallCanvas(wall) {
+  const R = HI_RES, src = wall.hi || wall, ss = wall.hi ? HI_RES : 64, k = R / ss;
+  const c = document.createElement('canvas'); c.width = c.height = R;
+  const g = c.getContext('2d'), img = g.createImageData(R, R);
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) {
+    const s = (((y / k) | 0) * ss + ((x / k) | 0)) * 3, i = (y * R + x) * 4;
+    img.data[i] = src[s]; img.data[i + 1] = src[s + 1]; img.data[i + 2] = src[s + 2]; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
 }
 
-/** Where the wall caved in: a ragged lip of stone still hanging above, a heap of broken blocks below. */
-function rubbleTexture(wall) {
-  // Broken blocks, greyed a little toward plain stone, heaped highest in the middle of the gap.
-  const avg = mixRgb(averageRgb(wall), [118, 112, 116], 0.35), heapAt = x => 8 + 20 * Math.max(0, 1 - ((x - 32) / 44) ** 2);
-  const coreTop = x => 64 - heapAt(x) * 0.6;
-  const rocks = Array.from({ length: 34 }, (_, i) => {
-    const x = hash(i, 1, 501) * 72 - 4, r = 3 + hash(i, 2, 502) * 4.5;
-    // every block rests on the packed heap, never floating above it
-    const y = lerp(64 - r * 0.6, coreTop(x) - r * 0.2, hash(i, 3, 503));
-    return { x, y, r, a: hash(i, 5, 509) * Math.PI, stretch: 0.7 + hash(i, 6, 510) * 0.6, tone: 0.65 + hash(i, 4, 504) * 0.5 };
-  }).sort((a, b) => a.y - b.y);                                                    // lower blocks sit in front
-  // How far (x, y) is inside a block, 0 at its middle and 1 on its edge: a rounded, tilted square.
-  const blockDist = (k, x, y) => {
-    const dx = x - k.x, dy = y - k.y, c = Math.cos(k.a), s = Math.sin(k.a);
-    const u = Math.abs(dx * c + dy * s) / (k.r * k.stretch), v = Math.abs(-dx * s + dy * c) / (k.r / k.stretch);
-    return Math.cbrt(u * u * u + v * v * v);
+/**
+ * Paint a panel with paint(g, R, info) and turn it into a texture: the 64 px one (with .size) whose .hi
+ * is the fine one. Pixels painted less than half opaque are CLEAR. info: { wall (a canvas), avg, rnd }.
+ */
+function panelTexture(wall, seed, paint) {
+  const R = HI_RES, c = document.createElement('canvas'); c.width = c.height = R;
+  const g = c.getContext('2d');
+  paint(g, R, { wall: wall && wallCanvas(wall), avg: wall ? averageRgb(wall) : [90, 86, 96], rnd: seededRandom(seed) });
+  const px = g.getImageData(0, 0, R, R).data, hi = new Uint8Array(R * R * 3);
+  const put = (tex, p, r, gg, b) => {                                           // never the exact CLEAR colour by accident
+    if (r === 255 && gg === 0 && b === 255) b = 254;
+    tex[p * 3] = r; tex[p * 3 + 1] = gg; tex[p * 3 + 2] = b;
   };
-  return makeTexture((x, y) => {
-    const lip = 6 + valueNoise(x, 0, 8, 505) * 9 + (hash(x >> 2, 0, 506) - 0.5) * 4;
-    if (y < lip) return scaleRgb(texel(wall, x, y), y > lip - 2 ? 0.5 : 1);         // broken edge of the wall above
-    let rock = null, d = 1;
-    for (const k of rocks) { const kd = blockDist(k, x, y); if (kd < 1) { rock = k; d = kd; } }
-    const core = y > coreTop(x) + (hash(x >> 1, 0, 507) - 0.5) * 3;
-    if (!rock && !core) return CLEAR;
-    const grain = 0.9 + hash(x, y, 508) * 0.2;
-    if (!rock) return scaleRgb(avg, (0.38 + 0.12 * hash(x >> 1, y >> 1, 511)) * grain);   // grit and chips between the blocks
-    const top = (rock.y - y) / rock.r;                                              // lit from above: the top face is brighter
-    return scaleRgb(avg, rock.tone * grain * (d > 0.8 ? 0.5 : 0.85 + Math.max(0, top) * 0.35));
-  });
+  for (let p = 0; p < R * R; p++) {
+    if (px[p * 4 + 3] < 128) { hi[p * 3] = CLEAR[0]; hi[p * 3 + 1] = CLEAR[1]; hi[p * 3 + 2] = CLEAR[2]; }
+    else put(hi, p, px[p * 4], px[p * 4 + 1], px[p * 4 + 2]);
+  }
+  const L = R / 2, lo = new Uint8Array(L * L * 3);                               // half size: a texel is solid if most of its four are
+  for (let y = 0; y < L; y++) for (let x = 0; x < L; x++) {
+    let n = 0, r = 0, gg = 0, b = 0;
+    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const t = ((y * 2 + dy) * R + x * 2 + dx) * 3;
+      if (isClear(hi, t)) continue;
+      n++; r += hi[t]; gg += hi[t + 1]; b += hi[t + 2];
+    }
+    const p = y * L + x;
+    if (n >= 2) put(lo, p, r / n, gg / n, b / n); else { lo[p * 3] = CLEAR[0]; lo[p * 3 + 1] = CLEAR[1]; lo[p * 3 + 2] = CLEAR[2]; }
+  }
+  hi.size = R; lo.size = L; lo.hi = hi;
+  return lo;
 }
 
-/** An old archway, bricked up to waist height, the infill crumbling away at the top. */
-function crumbledArchTexture(wall) {
-  return makeTexture((x, y) => {
-    const stone = texel(wall, x, y);
-    if (inArch(x, y, 32, 20, 6, 64)) {
-      const top = 38 + valueNoise(x, 0, 8, 511) * 12 + (hash(x >> 1, 0, 512) - 0.5) * 4;
-      if (y < top) return CLEAR;
-      const course = Math.floor((y - 40) / 6), joint = (y - 40) % 6 === 0 || (x + (course & 1) * 5) % 10 === 0;
-      return scaleRgb(stone, y < top + 1.5 ? 1.2 : joint ? 0.55 : 0.88);              // rough infill blocks
+/** A dressed stone block: a face lit from the upper left, chipped corners, a dark joint around it. */
+function dressedBlock(g, x, y, w, h, tone, rnd, info) {
+  const base = mixRgb(info.avg, [150, 144, 150], 0.3), grad = g.createLinearGradient(x, y, x + w * 0.6, y + h);
+  grad.addColorStop(0, css(scaleRgb(base, tone * 1.25))); grad.addColorStop(0.5, css(scaleRgb(base, tone))); grad.addColorStop(1, css(scaleRgb(base, tone * 0.72)));
+  g.fillStyle = grad; g.fillRect(x, y, w, h);
+  g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(x, y, w, 1.2); g.fillRect(x, y, 1.2, h);
+  g.fillStyle = 'rgba(0,0,0,.3)'; g.fillRect(x, y + h - 1.4, w, 1.4); g.fillRect(x + w - 1.4, y, 1.4, h);
+  g.strokeStyle = 'rgba(14,10,18,.75)'; g.lineWidth = 1.2; g.strokeRect(x, y, w, h);
+  for (let i = 0; i < w * h / 30; i++) ball(g, x + rnd() * w, y + rnd() * h, 0.4 + rnd() * 0.5, rnd() < 0.5 ? 'rgba(0,0,0,.25)' : 'rgba(255,255,255,.12)');
+  if (rnd() < 0.5) polygon(g, [[x, y], [x + 3 + rnd() * 3, y], [x, y + 3 + rnd() * 3]], 'rgba(10,8,14,.55)');   // a chipped corner
+}
+
+/** One wedge of an arch, between radii r0 and r1 and angles a0 to a1, centred on (cx, cy). */
+function voussoir(g, cx, cy, r0, r1, a0, a1, tone, info) {
+  const base = mixRgb(info.avg, [150, 144, 150], 0.3), mid = (a0 + a1) / 2;
+  g.beginPath(); g.arc(cx, cy, r1, a0, a1); g.arc(cx, cy, r0, a1, a0, true); g.closePath();
+  const grad = g.createLinearGradient(cx + Math.cos(mid) * r0, cy + Math.sin(mid) * r0, cx + Math.cos(mid) * r1, cy + Math.sin(mid) * r1);
+  const lit = Math.cos(mid) < 0 ? 1.12 : 0.92;
+  grad.addColorStop(0, css(scaleRgb(base, tone * lit * 1.2))); grad.addColorStop(1, css(scaleRgb(base, tone * lit * 0.85)));
+  g.fillStyle = grad; g.fill(); g.strokeStyle = 'rgba(14,10,18,.75)'; g.lineWidth = 1.2; g.stroke();
+}
+
+/** A round iron bar from (x, y0) down to y1, shaded across its width like a cylinder. */
+function ironBar(g, x, y0, y1, width) {
+  const grad = g.createLinearGradient(x - width / 2, 0, x + width / 2, 0);
+  grad.addColorStop(0, IRON_CSS.dark); grad.addColorStop(0.3, IRON_CSS.lit); grad.addColorStop(0.45, IRON_CSS.shine); grad.addColorStop(0.7, IRON_CSS.mid); grad.addColorStop(1, IRON_CSS.dark);
+  g.fillStyle = grad; g.fillRect(x - width / 2, y0, width, y1 - y0);
+}
+
+/** A flat iron strap across from x0 to x1 at y, with a lit upper edge. */
+function ironStrap(g, x0, x1, y, h) {
+  const grad = g.createLinearGradient(0, y, 0, y + h);
+  grad.addColorStop(0, IRON_CSS.lit); grad.addColorStop(0.35, IRON_CSS.mid); grad.addColorStop(1, IRON_CSS.dark);
+  g.fillStyle = grad; g.fillRect(x0, y, x1 - x0, h);
+  g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(x0, y + h, x1 - x0, 1);
+}
+
+/** Rust: brown blotches and streaks running down from where water sits on the iron. */
+function rustStreak(g, x, y, len, rnd) {
+  for (let k = 0; k < 3; k++) {
+    const xx = x + (rnd() - 0.5) * 2, l = len * (0.5 + rnd() * 0.6);
+    const grad = g.createLinearGradient(0, y, 0, y + l);
+    grad.addColorStop(0, 'rgba(120,58,22,.85)'); grad.addColorStop(1, 'rgba(120,58,22,0)');
+    g.fillStyle = grad; g.fillRect(xx - 0.7, y, 1.4, l);
+  }
+}
+
+/** Ivy hanging down from (x, y): a wandering stem with leaves. */
+function hangingIvy(g, x, y, len, rnd) {
+  let px = x, py = y;
+  g.strokeStyle = '#2e4a1c'; g.lineWidth = 1.1;
+  for (let i = 0; i < len; i += 3) {
+    const nx = px + (rnd() - 0.5) * 3, ny = py + 3;
+    g.beginPath(); g.moveTo(px, py); g.lineTo(nx, ny); g.stroke();
+    if (rnd() < 0.75) {
+      const side = rnd() < 0.5 ? -1 : 1, lx = nx + side * (2 + rnd() * 2), ly = ny + rnd() * 2;
+      g.fillStyle = rnd() < 0.5 ? '#4a7a2a' : '#3a6422';
+      g.beginPath(); g.ellipse(lx, ly, 2.4, 1.6, side * 0.6, 0, TAU); g.fill();
+      g.fillStyle = 'rgba(200,240,140,.35)'; g.beginPath(); g.ellipse(lx - 0.5, ly - 0.5, 1, 0.6, side * 0.6, 0, TAU); g.fill();
     }
-    if (inArch(x, y, 32, 25, 1, 64)) {                                                // the arch ring: big dressed stones
-      const cy = 1 + 25, round = y < cy;
-      const joint = round ? (Math.atan2(y - cy, x - 32) * 180 / Math.PI + 360) % 18 < 1.6 : y % 9 === 0;
-      const edge = archDepth(x, y, 32, 25, 1, 64) < 1.2;
-      return scaleRgb(mixRgb(stone, [150, 144, 150], 0.2), joint || edge ? 0.5 : 1.08);
+    px = nx; py = ny;
+  }
+}
+
+/** A small arched window cut through the wall: a dressed stone surround and sill, deep reveals, iron bars rusting into the sill. */
+function paintBarredWindow(g, R, info) {
+  const { rnd } = info, cx = 64, spring = 52, rIn = 22, rOut = 34, sill = 90;
+  g.drawImage(info.wall, 0, 0);
+  // the surround: jamb blocks and a ring of wedges with a keystone
+  for (const [x0, x1] of [[cx - rOut, cx - rIn], [cx + rIn, cx + rOut]]) {
+    for (let k = 0; k < 3; k++) dressedBlock(g, x0, spring + k * ((sill - spring) / 3), x1 - x0, (sill - spring) / 3, 0.95 + (k % 2) * 0.1, rnd, info);
+  }
+  const n = 7;
+  for (let i = 0; i < n; i++) {
+    const a0 = Math.PI + i * Math.PI / n, a1 = a0 + Math.PI / n, key = i === 3;
+    voussoir(g, cx, spring, rIn, key ? rOut + 4 : rOut, a0, a1, key ? 1.1 : 0.95 + (i % 2) * 0.1, info);
+  }
+  // the deep reveal: the wall's thickness seen inside the opening, darker toward the back
+  const rv = 6;
+  g.save(); g.beginPath(); g.moveTo(cx - rIn, sill); g.lineTo(cx - rIn, spring); g.arc(cx, spring, rIn, Math.PI, 0); g.lineTo(cx + rIn, sill); g.closePath(); g.clip();
+  const reveal = g.createLinearGradient(cx - rIn, 0, cx + rIn, 0);
+  reveal.addColorStop(0, css(scaleRgb(info.avg, 0.75))); reveal.addColorStop(0.5, css(scaleRgb(info.avg, 0.3))); reveal.addColorStop(1, css(scaleRgb(info.avg, 0.5)));
+  g.fillStyle = reveal; g.fillRect(cx - rIn, spring - rIn, rIn * 2, sill - spring + rIn);
+  g.restore();
+  // the hole itself
+  g.save(); g.globalCompositeOperation = 'destination-out';
+  g.beginPath(); g.moveTo(cx - rIn + rv, sill - 3); g.lineTo(cx - rIn + rv, spring); g.arc(cx, spring, rIn - rv, Math.PI, 0); g.lineTo(cx + rIn - rv, sill - 3); g.closePath(); g.fill();
+  g.restore();
+  // the sill: a slab standing proud, its top lit, a shadow under it
+  blob(g, cx, sill + 9, 42, 5, 'rgba(0,0,0,.45)');
+  dressedBlock(g, cx - rOut - 6, sill, (rOut + 6) * 2, 8, 1.05, rnd, info);
+  g.fillStyle = 'rgba(255,255,255,.2)'; g.fillRect(cx - rOut - 6, sill, (rOut + 6) * 2, 2);
+  g.fillStyle = css(scaleRgb(info.avg, 0.45)); g.fillRect(cx - rIn + 2, sill - 3, (rIn - 2) * 2, 3);   // the inner sill, in shadow
+  // iron bars, set into the stone above and the sill below, two straps riveted across
+  const top = spring - rIn + rv - 2;
+  for (let k = 0; k < 4; k++) {
+    const x = cx - 13.5 + k * 9, y0 = spring - Math.sqrt(Math.max(0, (rIn - rv + 2) ** 2 - (x - cx) ** 2));
+    ironBar(g, x, Math.max(top, y0), sill - 1, 3.4);
+    ball(g, x, sill - 1, 2, 'rgba(20,14,10,.8)');
+    rustStreak(g, x, sill + 1, 12 + rnd() * 6, rnd);
+  }
+  for (const y of [spring + 2, spring + 22]) {
+    ironStrap(g, cx - rIn + rv - 2, cx + rIn - rv + 2, y, 3.2);
+    for (let k = 0; k < 4; k++) rivet(g, cx - 13.5 + k * 9, y + 1.6, 1.1);
+  }
+  // weathering: moss on the sill, a crack running off the surround, soot from old torches
+  for (let k = 0; k < 9; k++) { g.fillStyle = `rgba(70,${100 + rnd() * 50},50,.6)`; g.beginPath(); g.ellipse(cx - rOut + rnd() * rOut * 2, sill + 1 + rnd() * 2, 2 + rnd() * 3, 1 + rnd(), 0, 0, TAU); g.fill(); }
+  paintCrack(g, cx + rOut + 2, spring - 6, 9, rnd, 1);
+  paintCrack(g, cx - rOut - 4, sill + 10, 7, rnd, -1);
+}
+
+/** Where the wall caved in: a ragged hole with broken stone round its edge, a lump still hanging, and a heap of fallen blocks. */
+function paintRubble(g, R, info) {
+  const { rnd } = info;
+  g.drawImage(info.wall, 0, 0);
+  // the hole's outline: a ragged lip above, ragged sides, open to the floor
+  const pts = [], cx = 64, cy = 80;
+  for (let i = 0; i <= 16; i++) pts.push([14 + (i / 16) * 100, 18 + rnd() * 9 + Math.sin(i * 1.3) * 3]);
+  for (let i = 1; i <= 8; i++) pts.push([114 + rnd() * 6, 18 + i * 13]);
+  pts.push([120, R + 2], [8, R + 2]);
+  for (let i = 8; i >= 1; i--) pts.push([8 + rnd() * 7, 18 + i * 13]);
+  const path = (scale) => { g.beginPath(); pts.forEach(([x, y], i) => { const px = cx + (x - cx) * scale, py = cy + (y - cy) * scale; i ? g.lineTo(px, py) : g.moveTo(px, py); }); g.closePath(); };
+  // the broken edge: the wall's rough core, then the hole
+  path(1); g.fillStyle = css(scaleRgb(info.avg, 0.42)); g.fill();
+  g.save(); path(1); g.clip();
+  for (let k = 0; k < 140; k++) ball(g, rnd() * R, rnd() * R, 0.6 + rnd() * 1.4, rnd() < 0.5 ? css(scaleRgb(info.avg, 0.25)) : css(scaleRgb(info.avg, 0.7)));
+  g.restore();
+  g.save(); g.globalCompositeOperation = 'destination-out'; path(0.9); g.fill(); g.restore();
+  path(1); g.strokeStyle = 'rgba(10,8,14,.7)'; g.lineWidth = 1.4; g.stroke();
+  // a block hanging loose from the lip
+  polygon(g, [[54, 22], [70, 21], [72, 32], [63, 36], [55, 31]], css(scaleRgb(mixRgb(info.avg, [150, 144, 150], 0.3), 0.95)), 'rgba(10,8,14,.8)', 1.2);
+  limb(g, 55, 23, 69, 22.5, 0.9, 'rgba(255,255,255,.2)');
+  paintCrack(g, 62, 22, 3, rnd, 1);
+  // the heap: packed grit first, then blocks from the back of the pile to the front
+  const heap = x => 38 * Math.max(0, 1 - ((x - 60) / 62) ** 2) + 8;
+  g.beginPath(); g.moveTo(0, R);
+  for (let x = 0; x <= R; x += 4) g.lineTo(x, R - heap(x) * 0.72 + Math.sin(x * 0.7) * 1.5);
+  g.lineTo(R, R); g.closePath();
+  const grit = g.createLinearGradient(0, R - 40, 0, R);
+  grit.addColorStop(0, css(scaleRgb(info.avg, 0.5))); grit.addColorStop(1, css(scaleRgb(info.avg, 0.28)));
+  g.fillStyle = grit; g.fill();
+  const base = mixRgb(info.avg, [150, 144, 150], 0.3), rocks = [];
+  for (let i = 0; i < 46; i++) {
+    const x = 4 + rnd() * 120, r = 4 + rnd() * 7.5, y = R - rnd() * (heap(x) - r * 0.4);
+    rocks.push({ x, y, r, sides: 5 + Math.floor(rnd() * 3), a: rnd() * TAU, tone: 0.65 + rnd() * 0.5, brick: rnd() < 0.3 });
+  }
+  rocks.sort((a, b) => a.y - b.y);
+  // a split beam jammed in the pile
+  g.save(); g.translate(78, R - 30); g.rotate(-0.42);
+  const wood = g.createLinearGradient(0, -3, 0, 3); wood.addColorStop(0, '#7a5232'); wood.addColorStop(1, '#3a2414');
+  g.fillStyle = wood; g.fillRect(-26, -3.2, 52, 6.4); g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 0.8; g.strokeRect(-26, -3.2, 52, 6.4);
+  for (let k = 0; k < 4; k++) limb(g, -24 + k * 13, -1 + rnd() * 2, -14 + k * 13, -1 + rnd() * 2, 0.4, 'rgba(0,0,0,.4)');
+  polygon(g, [[26, -3.2], [31, -1], [27, 0], [30, 2], [26, 3.2]], '#5a3a20');
+  g.restore();
+  for (const k of rocks) {
+    const shape = [];
+    for (let s = 0; s < k.sides; s++) { const a = k.a + s * TAU / k.sides, rr = k.r * (k.brick ? (s % 2 ? 0.7 : 1.05) : 0.75 + rnd() * 0.35); shape.push([k.x + Math.cos(a) * rr * 1.2, k.y + Math.sin(a) * rr * 0.8]); }
+    const tint = k.brick ? mixRgb(base, [150, 80, 60], 0.35) : base;
+    const grad = g.createLinearGradient(k.x - k.r, k.y - k.r, k.x + k.r * 0.4, k.y + k.r);
+    grad.addColorStop(0, css(scaleRgb(tint, k.tone * 1.3))); grad.addColorStop(0.55, css(scaleRgb(tint, k.tone))); grad.addColorStop(1, css(scaleRgb(tint, k.tone * 0.55)));
+    polygon(g, shape, grad, 'rgba(10,8,14,.8)', 1);
+    // the lit top edge, and a fleck or two
+    g.strokeStyle = 'rgba(255,255,255,.22)'; g.lineWidth = 0.8; g.beginPath(); g.moveTo(...shape[shape.length - 1]); g.lineTo(...shape[0]); g.lineTo(...shape[1]); g.stroke();
+    ball(g, k.x - k.r * 0.2, k.y - k.r * 0.1, 0.6, 'rgba(0,0,0,.35)');
+  }
+  for (let k = 0; k < 60; k++) { const x = rnd() * R; ball(g, x, R - rnd() * heap(x) * 0.5, 0.5 + rnd() * 1.1, rnd() < 0.5 ? css(scaleRgb(info.avg, 0.75)) : css(scaleRgb(info.avg, 0.35))); }   // pebbles and grit
+}
+
+/** An old archway, walled up to the waist with rough stone that is crumbling away at the top, ivy trailing from the arch. */
+function paintCrumbledArch(g, R, info) {
+  const { rnd } = info, cx = 64, spring = 54, rIn = 32, rOut = 44;
+  g.drawImage(info.wall, 0, 0);
+  // the jambs, from floor to spring
+  for (const [x0, x1] of [[cx - rOut, cx - rIn], [cx + rIn, cx + rOut]]) {
+    for (let k = 0; k < 5; k++) dressedBlock(g, x0, spring + k * ((R - spring) / 5), x1 - x0, (R - spring) / 5, 0.92 + ((k + (x0 > cx ? 1 : 0)) % 2) * 0.12, rnd, info);
+  }
+  // the ring: wedges and a keystone, one wedge slipped a little out of place
+  const n = 11;
+  for (let i = 0; i < n; i++) {
+    const a0 = Math.PI + i * Math.PI / n, a1 = a0 + Math.PI / n, key = i === 5, slip = i === 7 ? 2.5 : 0;
+    g.save(); g.translate(0, slip); voussoir(g, cx, spring, rIn, key ? rOut + 4 : rOut, a0, a1, key ? 1.12 : 0.92 + (i % 2) * 0.12, info); g.restore();
+    if (slip) paintCrack(g, cx + Math.cos(a1) * rOut, spring + Math.sin(a1) * rOut + 2, 6, rnd, 1);
+  }
+  // the soffit: the arch's underside, the wall's thickness, in shadow
+  g.save(); g.beginPath(); g.arc(cx, spring, rIn, Math.PI, 0); g.arc(cx, spring, rIn - 5, 0, Math.PI, true); g.closePath();
+  g.fillStyle = css(scaleRgb(info.avg, 0.35)); g.fill(); g.restore();
+  g.fillStyle = css(scaleRgb(info.avg, 0.35)); g.fillRect(cx - rIn, spring, 5, R - spring); g.fillRect(cx + rIn - 5, spring, 5, R - spring);
+  // what is open above the infill
+  const top = x => 78 + Math.sin(x * 0.21) * 4 + Math.sin(x * 0.53 + 1) * 3 + (x - cx) * 0.18;
+  g.save(); g.globalCompositeOperation = 'destination-out';
+  g.beginPath(); g.moveTo(cx - rIn + 5, top(cx - rIn + 5)); g.lineTo(cx - rIn + 5, spring); g.arc(cx, spring, rIn - 5, Math.PI, 0); g.lineTo(cx + rIn - 5, top(cx + rIn - 5));
+  for (let x = cx + rIn - 5; x >= cx - rIn + 5; x -= 2) g.lineTo(x, top(x));
+  g.closePath(); g.fill(); g.restore();
+  // the infill: rough blocks in uneven courses, broken off along the top
+  g.save(); g.beginPath(); g.moveTo(cx - rIn + 5, R);
+  for (let x = cx - rIn + 5; x <= cx + rIn - 5; x += 2) g.lineTo(x, top(x));
+  g.lineTo(cx + rIn - 5, R); g.closePath(); g.clip();
+  const fill = mixRgb(info.avg, [130, 120, 110], 0.4);
+  g.fillStyle = css(scaleRgb(fill, 0.35)); g.fillRect(cx - rIn, 60, rIn * 2, R - 60);   // mortar
+  for (let y = R - 10, row = 0; y > 60; y -= 10, row++) {
+    for (let x = cx - rIn + 5 - (row % 2) * 6; x < cx + rIn; ) {
+      const w = 9 + rnd() * 8, tone = 0.7 + rnd() * 0.4;
+      const grad = g.createLinearGradient(x, y, x, y + 9);
+      grad.addColorStop(0, css(scaleRgb(fill, tone * 1.2))); grad.addColorStop(1, css(scaleRgb(fill, tone * 0.75)));
+      g.fillStyle = grad; g.fillRect(x + 1, y + 1, w - 1.5, 8.5);
+      g.fillStyle = 'rgba(255,255,255,.14)'; g.fillRect(x + 1, y + 1, w - 1.5, 1);
+      x += w;
     }
-    return stone;
-  });
+  }
+  g.restore();
+  // the broken top: a lit lip, and a few loose blocks sitting askew on it
+  g.strokeStyle = 'rgba(255,255,255,.25)'; g.lineWidth = 1; g.beginPath();
+  for (let x = cx - rIn + 5; x <= cx + rIn - 5; x += 2) (x === cx - rIn + 5 ? g.moveTo(x, top(x) + 0.5) : g.lineTo(x, top(x) + 0.5));
+  g.stroke();
+  for (const [x, w, a] of [[cx - 16, 10, -0.2], [cx + 6, 12, 0.15], [cx + 19, 8, -0.35]]) {
+    g.save(); g.translate(x, top(x) - 3); g.rotate(a); dressedBlock(g, -w / 2, -3.5, w, 7, 0.95, rnd, info); g.restore();
+  }
+  // fallen bits at the foot, moss in the joints, ivy hanging from the arch
+  for (let k = 0; k < 8; k++) { const x = cx - rIn + rnd() * rIn * 2, r = 1.5 + rnd() * 2.5; ball(g, x, R - r * 0.6, r, css(scaleRgb(fill, 0.6 + rnd() * 0.4))); }
+  for (let k = 0; k < 14; k++) { g.fillStyle = `rgba(70,${100 + rnd() * 50},50,.55)`; g.beginPath(); g.ellipse(cx - rOut + rnd() * rOut * 2, spring + rnd() * (R - spring), 1.5 + rnd() * 2.5, 0.8 + rnd(), 0, 0, TAU); g.fill(); }
+  hangingIvy(g, cx - 20, spring - 26, 30, rnd); hangingIvy(g, cx - 12, spring - 31, 16, rnd); hangingIvy(g, cx + 24, spring - 22, 24, rnd);
+}
+
+/** An iron portcullis: round uprights ending in spikes, riveted cross straps, a heavy top beam and patches of rust. */
+function paintPortcullis(g, R, info) {
+  const { rnd } = info, xs = [], straps = [16, 44, 72, 100];
+  for (let k = 0; k < 7; k++) xs.push(9 + k * 18.3);
+  for (const x of xs) {
+    ironBar(g, x, 0, R - 12, 6);
+    // the spike: a tapered point, lit on one side
+    polygon(g, [[x - 3, R - 13], [x + 3, R - 13], [x, R]], IRON_CSS.mid, 'rgba(0,0,0,.6)', 0.8);
+    polygon(g, [[x - 3, R - 13], [x - 0.6, R - 13], [x, R - 1]], IRON_CSS.lit);
+  }
+  for (const y of straps) {
+    ironStrap(g, 0, R, y, 6);
+    for (const x of xs) { rivet(g, x, y + 3, 1.6); }
+  }
+  for (const x of xs) for (const y of straps) if (rnd() < 0.45) rustStreak(g, x + (rnd() - 0.5) * 3, y + 6, 8 + rnd() * 10, rnd);
+  for (let k = 0; k < 40; k++) {                                                  // pitting and rust spots on the iron
+    const x = xs[Math.floor(rnd() * xs.length)] + (rnd() - 0.5) * 4, y = rnd() * (R - 14);
+    ball(g, x, y, 0.5 + rnd() * 0.8, rnd() < 0.5 ? 'rgba(130,64,24,.8)' : 'rgba(10,8,12,.6)');
+  }
 }
 
 function wallGapTextures(textures) {
   const wall = textures[MAP.WALL];
-  return textures.gaps || (textures.gaps = { bars: barredWindowTexture(wall), rubble: rubbleTexture(wall), arch: crumbledArchTexture(wall) });
+  return textures.gaps || (textures.gaps = {
+    bars: panelTexture(wall, 701, paintBarredWindow), rubble: panelTexture(wall, 702, paintRubble), arch: panelTexture(wall, 703, paintCrumbledArch),
+  });
 }
 
 /* ---- the seven wall styles (each floor uses one: see WALL_STYLE_BY_DEPTH) ---- */
@@ -633,6 +852,115 @@ function stainedTexture(tex, seed, stain = [40, 70, 30]) {
 }
 const darkerTexture = (tex, k) => makeTexture((x, y) => { const i = (y * 64 + x) * 3; return [tex[i] * k, tex[i + 1] * k, tex[i + 2] * k]; });
 
+/* ---- Fine detail for walls, floors and ceilings ----
+ * Every surface texture is painted at 64 × 64. For the view up close each gets a 128 × 128 twin (tex.hi):
+ * smoothly enlarged and sharpened, then given relief worked out from its own light and dark: stones and
+ * bricks stand proud of their mortar with lit upper-left edges and shaded lower-right ones, cracks and
+ * joints sink into shadow, and a fine grain, mottling and specks of the material break up the flat colour.
+ * Far off, the 64 × 64 original is used, which keeps distant surfaces from shimmering.
+ */
+const HI_RES = 128;
+const SURFACE_DETAIL = {
+  wall:    { bevel: 1.25, cavity: 0.8, sharp: 0.55, grain: 9, mottle: 10, specks: 0.012 },
+  floor:   { bevel: 1.05, cavity: 0.95, sharp: 0.5, grain: 11, mottle: 12, specks: 0.016 },
+  ceiling: { bevel: 0.9, cavity: 0.7, sharp: 0.45, grain: 8, mottle: 9, specks: 0.008 },
+};
+/** How each wall style's surfaces differ: polished marble is smooth, metal crisp, rough rock deeply pitted. */
+const STYLE_DETAIL = {
+  marble:    { grain: 3, mottle: 5, specks: 0.002, bevel: 0.6, cavity: 0.3, sharp: 0.15, sheen: 0.12, veins: 0.35 },
+  stucco:    { grain: 7, mottle: 8, bevel: 0.9 },
+  metal:     { grain: 4, mottle: 6, bevel: 1.5, sharp: 0.8, specks: 0.004, sheen: 0.08 },
+  wood:      { grain: 6, streak: 9, bevel: 1.1 },
+  redBrick:  { grain: 10, mottle: 13, bevel: 1.35, cavity: 0.95 },
+  rough:     { grain: 13, mottle: 14, bevel: 1.4, cavity: 1.05, specks: 0.02 },
+  roughLava: { grain: 12, mottle: 12, bevel: 1.4, cavity: 1.1, specks: 0.02, embers: 0.006 },
+};
+
+/** A box blur of a 128 × 128 map that wraps round its edges (textures tile). */
+function wrapBlur(src, r) {
+  const R = HI_RES, m = R - 1, tmp = new Float32Array(R * R), out = new Float32Array(R * R), k = 1 / (2 * r + 1);
+  for (let y = 0; y < R; y++) {
+    let s = 0;
+    for (let i = -r; i <= r; i++) s += src[y * R + (i & m)];
+    for (let x = 0; x < R; x++) { tmp[y * R + x] = s * k; s += src[y * R + ((x + r + 1) & m)] - src[y * R + ((x - r) & m)]; }
+  }
+  for (let x = 0; x < R; x++) {
+    let s = 0;
+    for (let i = -r; i <= r; i++) s += tmp[(i & m) * R + x];
+    for (let y = 0; y < R; y++) { out[y * R + x] = s * k; s += tmp[((y + r + 1) & m) * R + x] - tmp[((y - r) & m) * R + x]; }
+  }
+  return out;
+}
+
+/** The 128 × 128 detailed twin of a 64 × 64 texture (see SURFACE_DETAIL for the options). */
+function enhanceTexture(src, o, seed = 1) {
+  const R = HI_RES, m = R - 1, up = new Float32Array(R * R * 3), lum = new Float32Array(R * R);
+  for (let y = 0; y < R; y++) {                                                   // smooth enlargement, wrapping
+    const sy = (y + 0.5) / 2 - 0.5, y0 = Math.floor(sy), fy = sy - y0, ya = (y0 & 63) * 64, yb = ((y0 + 1) & 63) * 64;
+    for (let x = 0; x < R; x++) {
+      const sx = (x + 0.5) / 2 - 0.5, x0 = Math.floor(sx), fx = sx - x0, xa = x0 & 63, xb = (x0 + 1) & 63, p = y * R + x;
+      for (let c = 0; c < 3; c++) {
+        const a = src[(ya + xa) * 3 + c], b = src[(ya + xb) * 3 + c], d = src[(yb + xa) * 3 + c], e = src[(yb + xb) * 3 + c];
+        up[p * 3 + c] = (a * (1 - fx) + b * fx) * (1 - fy) + (d * (1 - fx) + e * fx) * fy;
+      }
+      lum[p] = up[p * 3] * 0.3 + up[p * 3 + 1] * 0.59 + up[p * 3 + 2] * 0.11;
+    }
+  }
+  const height = wrapBlur(lum, 1), soft = wrapBlur(lum, 2), wide = wrapBlur(lum, 5);
+  const out = new Uint8Array(R * R * 3);
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) {
+    const p = y * R + x;
+    // Relief: the slope of the height (taken from brightness), lit from the upper left.
+    const hx = height[y * R + ((x + 1) & m)] - height[y * R + ((x - 1) & m)];
+    const hy = height[((y + 1) & m) * R + x] - height[((y - 1) & m) * R + x];
+    const relief = 1 + clamp((hx + hy) * 0.011 * o.bevel, -0.45, 0.45);
+    const cav = 1 - clamp((wide[p] - lum[p]) / 255 * 2.4 * o.cavity, 0, 0.55);     // recesses sink into shadow
+    const crisp = 1 + o.sharp * (lum[p] - soft[p]) / Math.max(40, lum[p]);         // sharpen the enlargement
+    let k = relief * cav * crisp;
+    if (o.sheen) k += o.sheen * Math.max(0, (hx + hy) * 0.02) ** 2;                // polish catching the light
+    // Grain, mottling and the odd speck, at the finer scale.
+    let n = (hash(x, y, seed) - 0.5) * o.grain + (valueNoise(x / 2, y / 2, 4, seed + 3) - 0.5) * o.mottle;
+    if (o.streak) n += (valueNoise(x / 2, y / 16, 2, seed + 5) - 0.5) * o.streak;     // wood: grain running along
+    if (o.veins) {                                                                   // marble: smooth veins wandering across
+      const v = Math.abs(Math.sin((valueNoise(x / 2, y / 2, 16, seed + 7) * 5 + x * 0.035 + y * 0.06) * Math.PI));
+      if (v < 0.07) k *= 1 - o.veins * (1 - v / 0.07);
+      const v2 = Math.abs(Math.sin((valueNoise(x / 2, y / 2, 8, seed + 8) * 4 - x * 0.05 + y * 0.03) * Math.PI));
+      if (v2 < 0.04) k *= 1 - o.veins * 0.5 * (1 - v2 / 0.04);
+    }
+    const sp = hash(x, y, seed + 9);
+    if (sp < o.specks) n -= 26; else if (sp > 1 - o.specks) n += 22;
+    let r = up[p * 3] * k + n, g = up[p * 3 + 1] * k + n, b = up[p * 3 + 2] * k + n * 0.95;
+    if (o.wet && b > r * 1.12 && hash(x, y, seed + 11) > 0.975) { r += 70; g += 80; b += 90; }   // glints on standing water
+    if (o.embers && lum[p] < 40 && hash(x, y, seed + 13) < o.embers) { r += 120; g += 40; }       // embers in the cracks
+    out[p * 3] = clamp(r, 0, 255); out[p * 3 + 1] = clamp(g, 0, 255); out[p * 3 + 2] = clamp(b, 0, 255);
+  }
+  return out;
+}
+
+/**
+ * The detailed twin of a stained wall: moss (or rust) painted at the finer scale over the detailed wall,
+ * with soft, ragged edges, thickest toward the top and creeping furthest along the joints.
+ */
+function stainedDetail(hi, seed, stain = [40, 70, 30]) {
+  const R = HI_RES, out = new Uint8Array(R * R * 3);
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) {
+    const i = (y * R + x) * 3, t = [hi[i], hi[i + 1], hi[i + 2]], lum = t[0] * 0.3 + t[1] * 0.59 + t[2] * 0.11;
+    const v = valueNoise(x / 2, y / 2, 8, seed) + (1 - y / R) * 0.3 + (valueNoise(x / 2, y / 2, 2, seed + 4) - 0.5) * 0.12 + (lum < 60 ? 0.05 : 0);
+    const a = clamp((v - 0.76) / 0.1, 0, 1);
+    const tuft = 0.75 + hash(x, y, seed + 6) * 0.5;                                    // clumps and strands
+    const moss = t.map((c, k) => c * 0.4 + stain[k] * 0.62 * tuft);
+    for (let k = 0; k < 3; k++) out[i + k] = clamp(t[k] * 0.94 * (1 - a) + moss[k] * a, 0, 255);
+  }
+  return out;
+}
+
+/** Give a texture its detailed twin for the view up close. */
+function withDetail(tex, kind, styleId, seed, extra = null) {
+  if (!tex || tex.hi) return tex;
+  tex.hi = enhanceTexture(tex, { ...SURFACE_DETAIL[kind], ...(STYLE_DETAIL[styleId] || {}), ...(extra || {}) }, seed);
+  return tex;
+}
+
 /** Wall, floor and ceiling textures for a floor (its theme and depth), built the first time they are seen. */
 function texturesFor(theme, depth = 1) {
   Ray.themeTextures = Ray.themeTextures || {};
@@ -657,6 +985,10 @@ function texturesFor(theme, depth = 1) {
     set.floor = lava.colour[0];
   } else set.floor = floorTextureFor(style.floor, style.floorColor, seed + 60, theme.floor === 'wet');
   set.styleId = styleId;
+  for (const [i, cell] of [MAP.WALL, MAP.DARK, MAP.SECRET].entries()) withDetail(set[cell], 'wall', styleId, seed + 200 + i);
+  if (!set[MAP.MOSSY].hi) set[MAP.MOSSY].hi = stainedDetail(wall.hi, seed + 12, style.stain);         // the same moss, finely painted
+  withDetail(set.ceiling, 'ceiling', styleId, seed + 210);
+  if (!set.floorFrames) withDetail(set.floor, 'floor', styleId, seed + 220, theme.floor === 'wet' ? { wet: true } : null);
   return (Ray.themeTextures[key] = set);
 }
 
@@ -682,43 +1014,452 @@ function archDepth(x, y, cx, half, top, bottom) {
   return Math.min(side, base, round);
 }
 
-/** The burning part of a wall torch (flame, iron cup, wooden handle) at one pixel of the wall, or null. */
-function torchSconce(x, y, f) {
-  const sway = [0, 1, -1][f], tall = [0, 2, 1][f], top = 5 - tall, base = 27;
-  if (y >= top && y < base) {
-    const t = (y - top) / (base - top), cx = 32 + sway * (1 - t) * 1.6;
-    const half = Math.sin(Math.min(1, t * 1.2) * Math.PI / 2) * 5.6 * (t > 0.85 ? 1 - (t - 0.85) * 3 : 1);
-    const d = Math.abs(x - cx) / Math.max(0.01, half);
-    if (d < 1) return [...(d < 0.4 && t > 0.35 ? [255, 246, 205] : d < 0.75 ? [255, 186, 66] : [228, 96, 28]), 1];
-  }
-  if (y >= 27 && y <= 31 && Math.abs(x - 32) <= 6 - (y - 27) * 0.7) return y === 27 ? [140, 130, 120] : scaleRgb(IRON, 1.1 - Math.abs(x - 32) * 0.08);
-  if (y > 31 && y <= 44 && Math.abs(x - 32) <= 1.2) return x < 32 ? [104, 70, 40] : [76, 50, 28];          // the handle
-  return null;
+/* Wall decorations are painted as vector art over the wall's own stone at DECOR_RES × DECOR_RES (twice the
+ * walls' 64 × 64), so they stay crisp up close. Each one draws in the 64-unit space of a wall face:
+ *   draw(g, v, f, k)   the decoration itself (k.avg: the wall's average colour, k.bare: leave out what the
+ *                      explore view shows as a sprite instead, i.e. a torch's flame, cup and handle)
+ *   shine(g, v, f, k)  what gives off its own light: flames, runes, glowing eyes, a torch's halo on the stone.
+ *                      How opaque it is there says how brightly it shines, so it shows down a dark corridor.
+ */
+const DECOR_RES = 128;
+const TORCH_FRAMES = 6;
+const css = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const stone = (k, f, a = 1) => css(scaleRgb(k.avg, f), a);
+const IRON_CSS = { dark: '#2a2a32', mid: '#4e4e58', lit: '#8a8a96', shine: '#c8c8d4' };
+const flameSway = f => Math.sin(f * TAU);
+
+/** A soft round (or oval) shadow or light. */
+function blob(g, x, y, rx, ry, color, edge = 'rgba(0,0,0,0)') {
+  const r = Math.max(rx, ry, 0.01);
+  const grad = g.createRadialGradient(x, y, 0, x, y, r);
+  grad.addColorStop(0, color); grad.addColorStop(1, edge);
+  g.save(); g.translate(x, y); g.scale(rx / r, ry / r); g.translate(-x, -y);
+  g.fillStyle = grad; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); g.restore();
 }
 
-/** Where a torch sprite is cut from the 64 × 64 wall painting, and how far it stands out from the wall. */
-const TORCH_BOX = { x: 24, y: 2, w: 17, h: 43 }, TORCH_STANDOFF = 0.1;
+/** A rivet or bolt head, lit from the upper left. */
+function rivet(g, x, y, r = 0.9) {
+  ball(g, x + 0.25, y + 0.25, r, 'rgba(0,0,0,.6)'); ball(g, x, y, r, IRON_CSS.lit); ball(g, x - r * 0.35, y - r * 0.35, r * 0.4, IRON_CSS.shine);
+}
+
+/** A candle or torch flame with its tip at (x + lean, y - h): red outside, orange, then a white-gold heart. */
+function paintFlame(g, x, y, w, h, lean) {
+  const layers = [[1, 'rgba(220,70,20,.85)'], [0.72, 'rgba(255,160,50,.95)'], [0.42, 'rgba(255,236,170,1)']];
+  for (const [k, col] of layers) {
+    const ww = w * k, hh = h * (0.55 + 0.45 * k);
+    g.fillStyle = col; g.beginPath(); g.moveTo(x - ww, y);
+    g.bezierCurveTo(x - ww * 1.1, y - hh * 0.45, x + lean * 0.5 - ww * 0.3, y - hh * 0.75, x + lean, y - hh);
+    g.bezierCurveTo(x + lean * 0.5 + ww * 0.3, y - hh * 0.75, x + ww * 1.1, y - hh * 0.45, x + ww, y);
+    g.quadraticCurveTo(x, y + ww * 0.7, x - ww, y); g.fill();
+  }
+}
+
+/** A stone arch round a niche: a ring of voussoirs, a keystone, a dark hollow and a sill. */
+function drawNiche(g, k, cx, half, top, bottom, depthCol = 0.2) {
+  const path = () => { g.beginPath(); g.moveTo(cx - half, bottom); g.lineTo(cx - half, top + half); g.arc(cx, top + half, half, Math.PI, 0); g.lineTo(cx + half, bottom); g.closePath(); };
+  g.beginPath(); g.moveTo(cx - half - 3, bottom); g.lineTo(cx - half - 3, top + half); g.arc(cx, top + half, half + 3, Math.PI, 0); g.lineTo(cx + half + 3, bottom); g.closePath();
+  const ring = g.createLinearGradient(cx - half, top, cx + half, bottom);
+  ring.addColorStop(0, stone(k, 1.35)); ring.addColorStop(1, stone(k, 0.8));
+  g.fillStyle = ring; g.fill(); g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 0.5; g.stroke();
+  g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 0.45;
+  for (let i = 1; i < 7; i++) {
+    const a = Math.PI + i * Math.PI / 7;
+    g.beginPath(); g.moveTo(cx + Math.cos(a) * half, top + half + Math.sin(a) * half); g.lineTo(cx + Math.cos(a) * (half + 3), top + half + Math.sin(a) * (half + 3)); g.stroke();
+  }
+  for (const s of [-1, 1]) for (let y = top + half + 5; y < bottom; y += 6) { g.beginPath(); g.moveTo(cx + s * half, y); g.lineTo(cx + s * (half + 3), y); g.stroke(); }
+  polygon(g, [[cx - 2, top - 3.5], [cx + 2, top - 3.5], [cx + 1.4, top + 1], [cx - 1.4, top + 1]], stone(k, 1.5), 'rgba(0,0,0,.5)', 0.4);   // keystone
+  path();
+  const hollow = g.createLinearGradient(0, top, 0, bottom);
+  hollow.addColorStop(0, stone(k, depthCol * 0.6)); hollow.addColorStop(1, stone(k, depthCol * 1.3));
+  g.fillStyle = hollow; g.fill();
+  g.save(); path(); g.clip();
+  blob(g, cx + half * 0.7, top + half, half * 0.9, bottom - top, 'rgba(0,0,0,.45)');                    // the rim's shadow inside
+  g.restore();
+  g.fillStyle = stone(k, 1.3); g.fillRect(cx - half - 4, bottom, half * 2 + 8, 2);                       // the sill
+  g.fillStyle = stone(k, 0.55); g.fillRect(cx - half - 4, bottom + 2, half * 2 + 8, 1.2);
+  limb(g, cx - half - 4, bottom + 0.3, cx + half + 4, bottom + 0.3, 0.4, 'rgba(255,255,255,.3)');
+}
+
+/** The torch in its sconce, in the 64-unit wall space (cup at y 27–32, handle down to 44). */
+function drawTorchBody(g) {
+  const wood = g.createLinearGradient(30.6, 0, 33.4, 0);
+  wood.addColorStop(0, '#9a6a3c'); wood.addColorStop(0.5, '#7a4e28'); wood.addColorStop(1, '#4a2e16');
+  g.fillStyle = wood; g.beginPath(); g.moveTo(30.4, 31); g.lineTo(33.6, 31); g.lineTo(33, 44.5); g.lineTo(31, 44.5); g.closePath(); g.fill();
+  g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 0.35; g.stroke();
+  for (let y = 33; y < 38; y += 1.1) limb(g, 30.6, y, 33.4, y + 0.5, 0.45, '#c8a870');                    // cord wrapping
+  limb(g, 32, 36, 32, 41, 1.2, IRON_CSS.dark); limb(g, 30, 36.5, 34, 36.5, 1.4, IRON_CSS.mid);             // bracket
+  const cup = g.createLinearGradient(26, 0, 38, 0);
+  cup.addColorStop(0, IRON_CSS.lit); cup.addColorStop(0.4, IRON_CSS.mid); cup.addColorStop(1, IRON_CSS.dark);
+  g.fillStyle = cup; g.beginPath(); g.moveTo(26, 27); g.lineTo(38, 27); g.lineTo(34.4, 32); g.lineTo(29.6, 32); g.closePath(); g.fill();
+  g.strokeStyle = 'rgba(0,0,0,.7)'; g.lineWidth = 0.4; g.stroke();
+  limb(g, 25.8, 27, 38.2, 27, 1.2, IRON_CSS.lit); limb(g, 26.5, 26.7, 33, 26.7, 0.35, IRON_CSS.shine);       // rolled rim
+  for (const x of [29, 32, 35]) limb(g, x, 27.8, x + (32 - x) * 0.3, 31.6, 0.3, 'rgba(0,0,0,.4)');
+  g.fillStyle = '#2a1a10'; g.beginPath(); g.ellipse(32, 26.6, 5.4, 1.3, 0, 0, TAU); g.fill();                // pitch-soaked rags
+}
+
+/** The torch's flame, frame f of TORCH_FRAMES: it leans and stretches, and sparks fly up from it. */
+function drawTorchFlame(g, f) {
+  const p = f / TORCH_FRAMES, sway = flameSway(p), tall = 21 + Math.sin(p * TAU * 2) * 2;
+  paintFlame(g, 32, 26.8, 5.2, tall, sway * 2.2);
+  paintFlame(g, 30 + sway * 0.4, 26.6, 2.2, tall * 0.55, sway * 1.6 - 1);                                   // tongues either side
+  paintFlame(g, 34.2 + sway * 0.4, 26.6, 2, tall * 0.5, sway * 1.4 + 1);
+  ball(g, 32, 25.5, 2.4, 'rgba(255,250,230,.9)');                                                         // white-hot at the root
+  for (let i = 0; i < 3; i++) {
+    const q = (p + i / 3) % 1;
+    ball(g, 32 + Math.sin((q + i) * 5) * 3, 6 - q * 6 + i, 0.45 * (1 - q) + 0.2, `rgba(255,200,90,${1 - q})`);
+  }
+}
+
+/** The lines of a rune circle (variant v), for cutting and for glowing. */
+function runeCircle(g, v) {
+  g.beginPath(); g.arc(32, 28, 12, 0, TAU); g.moveTo(47.5, 28); g.arc(32, 28, 15.5, 0, TAU);
+  if (v % 3 === 0) { g.moveTo(32, 18.5); g.lineTo(40.5, 33); g.lineTo(23.5, 33); g.closePath(); }
+  else if (v % 3 === 1) { g.moveTo(32, 18.5); g.lineTo(32, 38); g.moveTo(32, 25); g.lineTo(25, 19); g.moveTo(32, 25); g.lineTo(39, 19); }
+  else { g.moveTo(23, 28); g.lineTo(32, 20); g.lineTo(41, 28); g.lineTo(32, 36); g.closePath(); g.moveTo(34, 28); g.arc(32, 28, 2, 0, TAU); }
+  for (let i = 0; i < 12; i++) { const a = i * TAU / 12; g.moveTo(32 + Math.cos(a) * 12.6, 28 + Math.sin(a) * 12.6); g.lineTo(32 + Math.cos(a) * 15, 28 + Math.sin(a) * 15); }
+}
+
+const WALL_DECOR = {
+  /** A burning torch in an iron sconce, with soot above it and its glow on the stone around. */
+  // In the explore view the flame, cup and handle stand out from the wall as a sprite (see torchSprites),
+  // so the wall is painted bare there; the battle walls paint the whole torch flat.
+  torch: { room: 4, hall: 2, frames: TORCH_FRAMES,
+    draw(g, v, f, k) {
+      blob(g, 32, 4, 9, 9, 'rgba(10,6,4,.6)');                                                            // soot
+      blob(g, 32, 12, 6, 10, 'rgba(10,6,4,.35)');
+      roundRectPath(g, 28, 38.5, 8, 9.5, 1.2);                                                            // the wall plate
+      const plate = g.createLinearGradient(28, 38.5, 36, 48);
+      plate.addColorStop(0, IRON_CSS.lit); plate.addColorStop(1, IRON_CSS.dark);
+      g.fillStyle = plate; g.fill(); g.strokeStyle = 'rgba(0,0,0,.7)'; g.lineWidth = 0.45; g.stroke();
+      for (const [x, y] of [[29.6, 40], [34.4, 40], [29.6, 46.4], [34.4, 46.4]]) rivet(g, x, y, 0.6);
+      blob(g, 34, 49, 5, 1.6, 'rgba(0,0,0,.4)');
+      if (!k.bare) drawTorchBody(g);
+    },
+    shine(g, v, f, k) {
+      const p = f / TORCH_FRAMES, pulse = 0.85 + 0.15 * Math.sin(p * TAU * 2);
+      blob(g, 32, 20, 30 * pulse, 27 * pulse, 'rgba(255,170,80,.42)', 'rgba(255,140,60,0)');             // its light on the stone
+      if (!k.bare) drawTorchFlame(g, f);
+    } },
+
+  /** A hanging banner in a heraldic colour: folds, a gold device and trim, a fringed swallowtail hem. */
+  banner: { room: 2.2, hall: 0.4,
+    draw(g, v) {
+      const cloth = HERALDRY[v % HERALDRY.length], gold = '#d0a640', goldDark = '#7a5a1a';
+      const outline = () => { g.beginPath(); g.moveTo(20, 5.5); g.lineTo(44, 5.5); g.lineTo(44, 47); g.lineTo(38, 51); g.lineTo(32, 45); g.lineTo(26, 51); g.lineTo(20, 47); g.closePath(); };
+      g.save(); g.translate(1.6, 1.2); outline(); g.fillStyle = 'rgba(0,0,0,.4)'; g.fill(); g.restore();   // its shadow on the wall
+      outline();
+      const folds = g.createLinearGradient(20, 0, 44, 0);
+      for (let i = 0; i <= 6; i++) folds.addColorStop(i / 6, css(scaleRgb(cloth, i % 2 ? 0.7 : 1.15 - i * 0.04)));
+      g.fillStyle = folds; g.fill();
+      const fall = g.createLinearGradient(0, 5, 0, 51); fall.addColorStop(0, 'rgba(255,255,255,.08)'); fall.addColorStop(1, 'rgba(0,0,0,.3)');
+      g.fillStyle = fall; g.fill();
+      g.save(); outline(); g.clip();
+      g.strokeStyle = gold; g.lineWidth = 1.4; outline(); g.stroke();                                      // gold border
+      g.restore();
+      const device = () => {
+        g.beginPath();
+        if (v % 3 === 0) { g.arc(32, 25, 6.5, 0, TAU); g.moveTo(36, 25); g.arc(32, 25, 4, 0, TAU); }       // a ring
+        else if (v % 3 === 1) { g.rect(30.6, 13, 2.8, 25); g.rect(25, 19.5, 14, 2.8); }                   // a sword-cross
+        else for (const y0 of [28, 36]) { g.moveTo(23, y0 + 2); g.lineTo(32, y0 - 6); g.lineTo(41, y0 + 2); g.lineTo(41, y0 + 5); g.lineTo(32, y0 - 3); g.lineTo(23, y0 + 5); g.closePath(); }   // chevrons
+      };
+      device(); g.strokeStyle = goldDark; g.lineWidth = 1; g.stroke();
+      device(); g.fillStyle = gold; g.fill('evenodd');
+      g.save(); device(); g.clip('evenodd'); g.fillStyle = 'rgba(255,245,190,.45)'; g.fillRect(20, 10, 12, 30); g.restore();
+      if (v % 3 === 0) { ball(g, 32, 25, 1.6, gold); drawStar(g, 32, 14, 2.2, gold); }
+      for (let x = 20.5; x < 44; x += 1.4) {                                                              // fringe along the hem
+        const y = x < 26 ? 47 + (x - 20) * 0.67 : x < 32 ? 51 - (x - 26) : x < 38 ? 45 + (x - 32) : 51 - (x - 38) * 0.67;
+        limb(g, x, y, x + 0.2, y + 2.2, 0.5, gold);
+      }
+      limb(g, 15, 4.5, 49, 4.5, 2.2, '#5a3a1e'); limb(g, 15, 3.9, 49, 3.9, 0.6, '#9a6a3c');                // the rod
+      for (const x of [15, 49]) { ball(g, x, 4.5, 2.2, goldDark); ball(g, x, 4.5, 1.8, gold); ball(g, x - 0.6, 3.9, 0.6, '#fff0b0'); }
+      g.strokeStyle = goldDark; g.lineWidth = 0.6;
+      for (const x of [21, 25, 29, 35, 39, 43]) { g.beginPath(); g.arc(x, 5.2, 1.1, 0, TAU); g.stroke(); }   // rings on the rod
+    } },
+
+  /** A painted heater shield, riveted and bossed, over two crossed swords. */
+  shield: { room: 1.2, hall: 0.2,
+    draw(g, v) {
+      const sword = (ax, ay, bx, by) => {
+        const len = Math.hypot(bx - ax, by - ay);
+        g.save(); g.translate(ax, ay); g.rotate(Math.atan2(by - ay, bx - ax));
+        g.save(); g.translate(1, 1.2); g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, -1.6, len, 3.2); g.restore();   // shadow
+        ball(g, 0, 0, 1.8, '#a07a2a'); ball(g, -0.4, -0.4, 0.7, '#ffe8a0');                              // pommel
+        g.fillStyle = '#4a2a14'; g.fillRect(1.5, -1, 5, 2);
+        for (let x = 2; x < 6.5; x += 1) limb(g, x, -1, x + 0.5, 1, 0.3, '#8a6a3a');                      // grip wrap
+        limb(g, 6.8, -4, 6.8, 4, 1.6, '#b08a30'); ball(g, 6.8, -4, 0.9, '#d0a640'); ball(g, 6.8, 4, 0.9, '#d0a640');   // crossguard
+        const blade = g.createLinearGradient(0, -1.6, 0, 1.6);
+        blade.addColorStop(0, '#f0f2f8'); blade.addColorStop(0.5, '#b8bcc8'); blade.addColorStop(1, '#6a6e7a');
+        g.fillStyle = blade; g.beginPath(); g.moveTo(7.6, -1.6); g.lineTo(len - 3, -1.6); g.lineTo(len, 0); g.lineTo(len - 3, 1.6); g.lineTo(7.6, 1.6); g.closePath(); g.fill();
+        g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 0.35; g.stroke();
+        limb(g, 8.5, 0, len - 4, 0, 0.5, 'rgba(60,64,76,.7)');                                            // fuller
+        g.restore();
+      };
+      sword(13, 10, 51, 55); sword(51, 10, 13, 55);
+      const outline = () => { g.beginPath(); g.moveTo(20, 15); g.lineTo(44, 15); g.lineTo(44, 31); g.bezierCurveTo(44, 41, 38, 47, 32, 50); g.bezierCurveTo(26, 47, 20, 41, 20, 31); g.closePath(); };
+      g.save(); g.translate(1.8, 1.6); outline(); g.fillStyle = 'rgba(0,0,0,.45)'; g.fill(); g.restore();
+      const a = HERALDRY[v % HERALDRY.length], b = v & 1 ? [218, 210, 190] : [206, 164, 64];
+      outline(); g.fillStyle = css(a); g.fill();
+      g.save(); outline(); g.clip();
+      if (v % 2) { g.fillStyle = css(b); g.fillRect(32, 10, 14, 45); }                                     // halved down the middle
+      g.fillStyle = css(v % 2 ? a : b); g.beginPath(); g.moveTo(18, 40); g.lineTo(32, 27); g.lineTo(46, 40); g.lineTo(46, 45); g.lineTo(32, 32); g.lineTo(18, 45); g.closePath(); g.fill();   // chevron
+      for (let i = 0; i < 6; i++) limb(g, 22 + i * 4, 17, 20 + i * 4.5, 46, 0.25, 'rgba(0,0,0,.12)');     // wood grain under the paint
+      const lit = g.createLinearGradient(20, 15, 44, 50);
+      lit.addColorStop(0, 'rgba(255,255,255,.3)'); lit.addColorStop(0.5, 'rgba(255,255,255,0)'); lit.addColorStop(1, 'rgba(0,0,0,.35)');
+      g.fillStyle = lit; g.fillRect(18, 13, 28, 40);
+      g.restore();
+      outline(); g.strokeStyle = '#6a6e7a'; g.lineWidth = 2.2; g.stroke();                                // steel rim
+      outline(); g.strokeStyle = '#c8ccd8'; g.lineWidth = 0.6; g.stroke();
+      for (const [x, y] of [[21.5, 16.5], [32, 16.5], [42.5, 16.5], [21.5, 30], [42.5, 30], [26, 44], [38, 44]]) rivet(g, x, y, 0.65);
+      ball(g, 32, 31, 3.2, 'rgba(0,0,0,.45)'); ball(g, 31.7, 30.7, 3, '#9a9eaa'); ball(g, 30.8, 29.8, 1.2, '#f0f2f8');   // boss
+    } },
+
+  /** A bearded face carved in relief from the wall's own stone; some hold an iron ring, some have ember eyes. */
+  mask: { room: 1, hall: 0.5, frames: 6,
+    draw(g, v, f, k) {
+      blob(g, 34, 30, 13, 15, 'rgba(0,0,0,.5)');                                                          // the relief's shadow
+      const face = g.createRadialGradient(28, 21, 2, 32, 28, 15);
+      face.addColorStop(0, stone(k, 1.65)); face.addColorStop(0.6, stone(k, 1.1)); face.addColorStop(1, stone(k, 0.55));
+      g.fillStyle = face; g.beginPath(); g.ellipse(32, 28, 11, 13.5, 0, 0, TAU); g.fill();
+      g.strokeStyle = stone(k, 0.4); g.lineWidth = 0.5; g.stroke();
+      for (let i = 0; i < 9; i++) {                                                                       // curling hair round the face
+        const a = Math.PI * (0.95 + i * 0.14), x = 32 + Math.cos(a) * 12, y = 28 + Math.sin(a) * 14.5;
+        g.fillStyle = stone(k, i < 4 ? 1.4 : 0.9); g.beginPath(); g.ellipse(x, y, 3, 1.8, a + 1.2, 0, TAU); g.fill();
+        g.strokeStyle = stone(k, 0.45); g.lineWidth = 0.35; g.stroke();
+      }
+      g.fillStyle = stone(k, 1.75);                                                                        // heavy brow
+      g.beginPath(); g.moveTo(22.5, 22.5); g.quadraticCurveTo(27, 18.5, 31.5, 21.5); g.quadraticCurveTo(32, 20, 32.5, 21.5); g.quadraticCurveTo(37, 18.5, 41.5, 22.5); g.lineTo(41, 23.8); g.quadraticCurveTo(32, 21, 23, 23.8); g.closePath(); g.fill();
+      for (const ex of [27.5, 36.5]) {                                                                    // deep sockets
+        g.fillStyle = '#100a0a'; g.beginPath(); g.ellipse(ex, 25.6, 2.8, 1.9, 0, 0, TAU); g.fill();
+        g.strokeStyle = stone(k, 0.5); g.lineWidth = 0.4; g.beginPath(); g.ellipse(ex, 26.4, 3.2, 2.2, 0, 0.2, Math.PI - 0.2); g.stroke();
+      }
+      g.fillStyle = stone(k, 1.45); g.beginPath(); g.moveTo(32, 23); g.lineTo(34.4, 31.5); g.quadraticCurveTo(32, 32.8, 29.6, 31.5); g.closePath(); g.fill();   // nose
+      g.fillStyle = stone(k, 0.55); g.beginPath(); g.moveTo(32.6, 24); g.lineTo(34.4, 31.5); g.lineTo(32.6, 31.6); g.closePath(); g.fill();
+      ball(g, 30.6, 31.4, 0.6, '#140c0c'); ball(g, 33.4, 31.4, 0.6, '#140c0c');
+      blob(g, 25.5, 31, 3, 2.4, stone(k, 1.6, 0.6)); blob(g, 38.5, 31, 3, 2.4, stone(k, 0.6, 0.5));         // cheeks
+      g.fillStyle = '#0e0808'; g.beginPath(); g.ellipse(32, 36.5, 3.6, 2.6, 0, 0, TAU); g.fill();            // open mouth
+      g.strokeStyle = stone(k, 1.5); g.lineWidth = 0.9; g.beginPath(); g.ellipse(32, 36.5, 4, 3, 0, Math.PI * 0.1, Math.PI * 0.9); g.stroke();
+      for (const s of [-1, 1]) { g.strokeStyle = stone(k, 1.3); g.lineWidth = 1.2; g.beginPath(); g.moveTo(32, 33.6); g.quadraticCurveTo(32 + s * 4, 33.2, 32 + s * 6.5, 36); g.stroke(); }   // moustache
+      for (let i = -3; i <= 3; i++) { g.strokeStyle = stone(k, i < 0 ? 1.25 : 0.7); g.lineWidth = 0.7; g.beginPath(); g.moveTo(32 + i * 2.2, 39.5); g.quadraticCurveTo(32 + i * 2.4, 42.5, 32 + i * 1.4, 44.5); g.stroke(); }   // beard
+      if (v & 1) {                                                                                         // an iron ring in its teeth
+        g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = 1.9; g.beginPath(); g.arc(32.5, 42.5, 4.6, 0, TAU); g.stroke();
+        g.strokeStyle = IRON_CSS.mid; g.lineWidth = 1.5; g.beginPath(); g.arc(32, 42, 4.6, 0, TAU); g.stroke();
+        g.strokeStyle = IRON_CSS.shine; g.lineWidth = 0.4; g.beginPath(); g.arc(32, 42, 4.6, Math.PI * 1.05, Math.PI * 1.6); g.stroke();
+      }
+      g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 0.4; g.beginPath(); g.moveTo(38, 18); g.lineTo(39.5, 22); g.lineTo(38.6, 26); g.stroke();   // a crack across the brow
+    },
+    shine(g, v, f) {
+      if (v % 3 !== 2) return;                                                                            // ember eyes, smouldering
+      const a = 0.75 + 0.25 * Math.sin(f / 6 * TAU);
+      for (const ex of [27.5, 36.5]) { blob(g, ex, 25.6, 4.5, 3.5, `rgba(255,90,40,${0.55 * a})`); ball(g, ex, 25.6, 0.9, `rgba(255,200,120,${a})`); }
+    } },
+
+  /** A small arched niche with three candles guttering in their own wax. */
+  candles: { room: 1.1, hall: 0.6, frames: 6,
+    draw(g, v, f, k) {
+      drawNiche(g, k, 32, 10, 18, 44, 0.25);
+      g.fillStyle = '#d8ccb0'; g.beginPath(); g.ellipse(32, 43.6, 9, 1.2, 0, 0, TAU); g.fill();               // pooled wax
+      for (const [x, tip] of [[26, 37], [32, 33], [38, 39]]) {
+        const wax = g.createLinearGradient(x - 1.3, 0, x + 1.3, 0);
+        wax.addColorStop(0, '#fff6e0'); wax.addColorStop(0.5, '#e6d8b8'); wax.addColorStop(1, '#a89878');
+        g.fillStyle = wax; g.fillRect(x - 1.3, tip, 2.6, 44 - tip);
+        g.fillStyle = '#f6ecd4'; g.beginPath(); g.ellipse(x, tip, 1.3, 0.45, 0, 0, TAU); g.fill();
+        limb(g, x + 1, tip + 0.4, x + 1.1, tip + 2.5, 0.7, '#f0e4c8');                                   // a drip
+        limb(g, x, tip, x, tip - 1, 0.35, '#1a1410');                                                     // wick
+      }
+    },
+    shine(g, v, f) {
+      const p = f / 6;
+      blob(g, 32, 33, 15, 13, 'rgba(255,170,70,.5)', 'rgba(255,140,50,0)');
+      [[26, 37], [32, 33], [38, 39]].forEach(([x, tip], i) => {
+        const lean = Math.sin((p + i * 0.3) * TAU) * 0.6, hh = 4.2 + Math.sin((p * 2 + i * 0.37) * TAU) * 0.5;
+        blob(g, x, tip - 2, 3.5, 4, 'rgba(255,200,110,.6)');
+        paintFlame(g, x, tip - 0.6, 1.25, hh, lean);
+      });
+    } },
+
+  /** A niche lined with stacked bones, a skull grinning from its ledge (some with crossed bones below). */
+  skull: { room: 0.8, hall: 1.2,
+    draw(g, v, f, k) {
+      drawNiche(g, k, 32, 12, 14, 44, 0.16);
+      for (let i = 0; i < 5; i++) {                                                                       // bones stacked at the back
+        g.save(); g.translate(32, 22 + i * 3.6); g.rotate(i % 2 ? 0.06 : -0.05);
+        limb(g, -9, 0, 9, 0, 1.6, 'rgba(110,100,80,.7)');
+        for (const [e, c] of [[-9, 'rgba(120,110,90,.8)'], [9, 'rgba(100,90,70,.8)']]) { ball(g, e, -0.6, 1.1, c); ball(g, e, 0.6, 1.1, c); }
+        g.restore();
+      }
+      if (v & 1) for (const s of [-1, 1]) {                                                               // crossed bones on the ledge
+        g.save(); g.translate(32, 42.6); g.rotate(s * 0.35);
+        limb(g, -8, 0, 8, 0, 1.5, '#cfc4a4'); for (const e of [-8, 8]) { ball(g, e, -0.7, 1, '#ddd2b2'); ball(g, e, 0.7, 1, '#ddd2b2'); }
+        g.restore();
+      }
+      blob(g, 33.5, 37, 8, 6, 'rgba(0,0,0,.55)');
+      const bone = g.createRadialGradient(29.5, 30, 1, 32, 34, 9);
+      bone.addColorStop(0, '#fbf3dc'); bone.addColorStop(0.6, '#d6caa8'); bone.addColorStop(1, '#8a7e60');
+      g.fillStyle = bone; g.beginPath(); g.ellipse(32, 33.5, 7, 6.8, 0, 0, TAU); g.fill();                   // cranium
+      g.beginPath(); g.moveTo(27.6, 36); g.lineTo(28.5, 41.5); g.lineTo(35.5, 41.5); g.lineTo(36.4, 36); g.closePath(); g.fill();   // jaw
+      g.strokeStyle = 'rgba(60,50,30,.6)'; g.lineWidth = 0.4; g.stroke();
+      for (const ex of [29.3, 34.7]) { g.fillStyle = '#120c0a'; g.beginPath(); g.ellipse(ex, 34.4, 2.1, 2.3, ex < 32 ? 0.3 : -0.3, 0, TAU); g.fill(); }
+      polygon(g, [[32, 36.3], [33, 38.6], [31, 38.6]], '#1a120e');                                         // nose
+      g.fillStyle = '#f2e8cc'; g.fillRect(29, 39.2, 6, 1.8);
+      for (let x = 29.8; x < 35; x += 1.05) limb(g, x, 39.2, x, 41, 0.3, '#3a2c20');                       // teeth
+      limb(g, 28.6, 40.1, 35.4, 40.1, 0.3, '#3a2c20');
+      g.strokeStyle = 'rgba(60,40,20,.7)'; g.lineWidth = 0.35; g.beginPath(); g.moveTo(31, 27); g.lineTo(32.4, 29.4); g.lineTo(31.6, 31); g.stroke();   // a crack in the crown
+    } },
+
+  /** Two chains (or one) hanging from rings on iron plates, ending in open shackles. */
+  chains: { room: 0.8, hall: 1.4,
+    draw(g, v) {
+      for (const cx of v & 1 ? [32] : [22, 42]) {
+        const sway = (cx - 32) * 0.08;
+        roundRectPath(g, cx - 3.5, 6.5, 7, 5, 1); g.fillStyle = IRON_CSS.mid; g.fill(); g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 0.4; g.stroke();
+        rivet(g, cx - 2.2, 9, 0.5); rivet(g, cx + 2.2, 9, 0.5);
+        g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = 1.3; g.beginPath(); g.arc(cx + 0.6, 12.6, 2.4, 0, TAU); g.stroke();
+        g.strokeStyle = IRON_CSS.lit; g.lineWidth = 1; g.beginPath(); g.arc(cx, 12, 2.4, 0, TAU); g.stroke();
+        for (let i = 0; i < 6; i++) {                                                                     // links: face on, then edge on
+          const y = 15.5 + i * 3.4, x = cx + Math.sin(i / 5 * Math.PI) * sway;
+          blob(g, x + 1, y + 1, 1.8, 2.4, 'rgba(0,0,0,.35)');
+          if (i % 2 === 0) {
+            g.strokeStyle = IRON_CSS.dark; g.lineWidth = 1.1; g.beginPath(); g.ellipse(x, y, 1.3, 2.2, 0, 0, TAU); g.stroke();
+            g.strokeStyle = IRON_CSS.lit; g.lineWidth = 0.4; g.beginPath(); g.ellipse(x, y, 1.3, 2.2, 0, Math.PI * 0.9, Math.PI * 1.5); g.stroke();
+          } else { limb(g, x, y - 2.2, x, y + 2.2, 1.3, IRON_CSS.dark); limb(g, x - 0.2, y - 2, x - 0.2, y + 1.6, 0.45, IRON_CSS.lit); }
+        }
+        const sy = 37.5;                                                                                  // the shackle, hanging open
+        g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 2.2; g.beginPath(); g.arc(cx + 0.8, sy + 0.8, 3.6, -0.3, Math.PI + 0.9); g.stroke();
+        g.strokeStyle = IRON_CSS.mid; g.lineWidth = 1.8; g.beginPath(); g.arc(cx, sy, 3.6, -0.3, Math.PI + 0.9); g.stroke();
+        g.strokeStyle = IRON_CSS.lit; g.lineWidth = 0.5; g.beginPath(); g.arc(cx, sy, 3.6, Math.PI * 0.6, Math.PI + 0.8); g.stroke();
+        rivet(g, cx + 3.4, sy - 1.2, 0.7);
+        g.fillStyle = 'rgba(120,50,30,.35)'; g.beginPath(); g.ellipse(cx - 1, sy + 3, 2, 0.8, 0, 0, TAU); g.fill();   // rust
+      }
+      g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 0.35;                                               // tally scratches below
+      for (let i = 0; i < 5; i++) { g.beginPath(); g.moveTo(27 + i * 1.6, 48); g.lineTo(27.4 + i * 1.6, 53); g.stroke(); }
+      g.beginPath(); g.moveTo(26.4, 49.5); g.lineTo(35.4, 51.8); g.stroke();
+    } },
+
+  /** An iron drain grate low on the wall, dark beyond, slime trickling to it; sometimes eyes watch from inside. */
+  grate: { room: 0.4, hall: 1.2, frames: 6,
+    draw(g, v) {
+      const st = g.createLinearGradient(0, 12, 0, 40); st.addColorStop(0, 'rgba(30,50,25,0)'); st.addColorStop(1, 'rgba(30,50,25,.45)');
+      g.fillStyle = st; g.beginPath(); g.moveTo(30, 12); g.quadraticCurveTo(28, 26, 26, 40); g.lineTo(38, 40); g.quadraticCurveTo(35, 26, 34, 12); g.closePath(); g.fill();   // damp stain
+      const opening = () => { g.beginPath(); g.moveTo(17, 60); g.lineTo(17, 46); g.quadraticCurveTo(17, 38, 32, 38); g.quadraticCurveTo(47, 38, 47, 46); g.lineTo(47, 60); g.closePath(); };
+      g.beginPath(); g.moveTo(14, 61); g.lineTo(14, 45); g.quadraticCurveTo(14, 35, 32, 35); g.quadraticCurveTo(50, 35, 50, 45); g.lineTo(50, 61); g.closePath();
+      g.fillStyle = 'rgba(0,0,0,.25)'; g.fill();
+      opening();
+      const dark = g.createLinearGradient(0, 38, 0, 60); dark.addColorStop(0, '#08090c'); dark.addColorStop(1, '#141a14');
+      g.fillStyle = dark; g.fill();
+      g.save(); opening(); g.clip();
+      g.fillStyle = 'rgba(60,90,50,.5)'; g.beginPath(); g.ellipse(32, 60, 14, 3, 0, 0, TAU); g.fill();          // sludge
+      for (let x = 20; x <= 44; x += 4) { limb(g, x + 0.6, 38, x + 0.6, 61, 1.6, 'rgba(0,0,0,.6)'); limb(g, x, 38, x, 61, 1.5, IRON_CSS.mid); limb(g, x - 0.4, 38, x - 0.4, 61, 0.4, IRON_CSS.lit); }
+      for (const y of [46, 53]) {
+        limb(g, 17, y + 0.6, 47, y + 0.6, 1.4, 'rgba(0,0,0,.6)'); limb(g, 17, y, 47, y, 1.3, IRON_CSS.mid); limb(g, 17, y - 0.4, 47, y - 0.4, 0.35, IRON_CSS.lit);
+        for (let x = 20; x <= 44; x += 4) rivet(g, x, y, 0.45);
+      }
+      g.restore();
+      opening(); g.strokeStyle = IRON_CSS.dark; g.lineWidth = 2; g.stroke(); opening(); g.strokeStyle = IRON_CSS.lit; g.lineWidth = 0.5; g.stroke();
+      for (const [x, y] of [[18.5, 44], [45.5, 44], [18.5, 58], [45.5, 58], [32, 39.4]]) rivet(g, x, y, 0.7);
+      g.fillStyle = 'rgba(70,110,45,.75)'; g.beginPath(); g.moveTo(27, 60.5); g.quadraticCurveTo(32, 59.5, 37, 60.5); g.lineTo(38, 64); g.lineTo(26, 64); g.closePath(); g.fill();   // slime over the lip
+      for (const x of [28, 33.5, 36]) { g.fillStyle = 'rgba(90,140,55,.8)'; g.beginPath(); g.ellipse(x, 62, 0.8, 1.5, 0, 0, TAU); g.fill(); }
+    },
+    shine(g, v, f) {
+      if (v % 3 !== 1 || f === 3) return;                                                                 // eyes in the dark, blinking now and then
+      for (const x of [26, 29]) { blob(g, x, 49.5, 1.8, 1.4, 'rgba(255,60,30,.5)'); ball(g, x, 49.5, 0.55, 'rgba(255,170,120,1)'); }
+    } },
+
+  /** A cobweb strung across the top corner; sometimes its spider waits by the hub, with dew on the threads. */
+  cobweb: { room: 0.8, hall: 2,
+    draw(g, v) {
+      g.save(); if (v & 1) { g.translate(64, 0); g.scale(-1, 1); }
+      blob(g, 0, 0, 30, 30, 'rgba(160,160,170,.12)');                                                     // dusty haze
+      const angles = [0.08, 0.42, 0.78, 1.12, 1.48];
+      g.strokeStyle = 'rgba(225,225,235,.75)'; g.lineWidth = 0.35;
+      for (const a of angles) { g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a) * 34, Math.sin(a) * 34); g.stroke(); }
+      for (const R of [5, 9.5, 14.5, 20, 26, 31]) {                                                       // threads sagging between the spokes
+        g.beginPath();
+        angles.forEach((a, i) => {
+          const x = Math.cos(a) * R, y = Math.sin(a) * R;
+          if (!i) { g.moveTo(x, y); return; }
+          const m = (a + angles[i - 1]) / 2;
+          g.quadraticCurveTo(Math.cos(m) * R * 0.82, Math.sin(m) * R * 0.82, x, y);
+        });
+        g.stroke();
+      }
+      g.strokeStyle = 'rgba(225,225,235,.4)'; g.beginPath(); g.moveTo(Math.cos(1.48) * 31, Math.sin(1.48) * 31); g.quadraticCurveTo(4, 38, 2, 44); g.stroke();   // a loose strand
+      for (let i = 0; i < 9; i++) { const a = angles[i % 5] + 0.02, R = 7 + i * 2.7; ball(g, Math.cos(a) * R, Math.sin(a) * R, 0.4, 'rgba(240,248,255,.9)'); }   // dew
+      if (v % 3 === 0) {                                                                                  // the spider
+        const sx = Math.cos(0.8) * 12, sy = Math.sin(0.8) * 12;
+        g.strokeStyle = '#1a1018'; g.lineWidth = 0.4;
+        for (const s of [-1, 1]) for (let i = 0; i < 4; i++) { g.beginPath(); g.moveTo(sx, sy); g.quadraticCurveTo(sx + s * (2 + i * 0.4), sy - 2 + i * 1.2, sx + s * (3.5 + i * 0.3), sy - 0.5 + i * 1.6); g.stroke(); }
+        ball(g, sx, sy + 1.4, 1.6, '#2a1828'); ball(g, sx, sy - 0.4, 1, '#3a2438'); ball(g, sx - 0.5, sy + 0.9, 0.5, 'rgba(255,255,255,.35)');
+      }
+      g.restore();
+    } },
+
+  /** A long crack running down the wall, branching, its edges chipped, moss in its lower reaches. */
+  crack: { room: 0.8, hall: 1.6,
+    draw(g, v) {
+      const rnd = seededRandom(v * 31 + 7), pts = [[30 + rnd() * 4, 1]];
+      while (pts[pts.length - 1][1] < 56) { const [x, y] = pts[pts.length - 1]; pts.push([clamp(x + (rnd() - 0.5) * 6, 20, 44), y + 2.5 + rnd() * 3.5]); }
+      const branch = (from, dx, n) => { const out = [from]; for (let i = 0; i < n; i++) { const [x, y] = out[out.length - 1]; out.push([x + dx * (1.6 + rnd() * 1.5), y + 1.5 + rnd() * 2.5]); } return out; };
+      const lines = [pts, branch(pts[4], -1, 5), branch(pts[8], 1, 4), branch(pts[6], 1, 2)];
+      for (const [col, off, wd] of [['rgba(255,255,255,.22)', 0.5, 0.9], ['rgba(0,0,0,.35)', -0.4, 1.8], ['rgba(8,4,4,.9)', 0, 0.9]]) {
+        lines.forEach((L, li) => {
+          g.strokeStyle = col; g.lineWidth = wd * (li ? 0.65 : 1); g.lineJoin = 'round'; g.beginPath();
+          L.forEach(([x, y], i) => (i ? g.lineTo(x + off, y + off * 0.5) : g.moveTo(x + off, y + off * 0.5))); g.stroke();
+        });
+      }
+      for (let i = 0; i < 6; i++) {                                                                       // chips knocked out along it
+        const [x, y] = pts[Math.min(pts.length - 1, 2 + i * 2)];
+        polygon(g, [[x - 1, y], [x + 0.8, y - 0.6], [x + 0.5, y + 1]], 'rgba(0,0,0,.55)');
+      }
+      for (let i = 0; i < 7; i++) {                                                                       // moss creeping out of it low down
+        const [x, y] = pts[pts.length - 1 - (i % 4)];
+        g.fillStyle = `rgba(60,${100 + i * 8},45,.55)`; g.beginPath(); g.ellipse(x + (rnd() - 0.5) * 3, y + (rnd() - 0.5) * 2, 1.4 + rnd(), 0.8, 0, 0, TAU); g.fill();
+      }
+    } },
+
+  /** A rune circle cut into the stone, glowing and slowly pulsing, sparks running round its ring. */
+  rune: { room: 0.4, hall: 0.4, frames: 6,
+    draw(g, v, f, k) {
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      g.save(); g.translate(0.5, 0.5); runeCircle(g, v); g.strokeStyle = 'rgba(255,255,255,.2)'; g.lineWidth = 1.6; g.stroke(); g.restore();
+      runeCircle(g, v); g.strokeStyle = stone(k, 0.2); g.lineWidth = 1.6; g.stroke();
+    },
+    shine(g, v, f) {
+      const col = [[170, 120, 255], [90, 230, 200], [255, 96, 70]][v % 3], p = f / 6, pulse = 0.7 + 0.3 * Math.sin(p * TAU);
+      blob(g, 32, 28, 22, 22, css(col, 0.32 * pulse), css(col, 0));
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      runeCircle(g, v); g.strokeStyle = css(col, 0.5 * pulse); g.lineWidth = 2.6; g.stroke();
+      runeCircle(g, v); g.strokeStyle = css(mixRgb(col, [255, 255, 255], 0.55), 0.95); g.lineWidth = 0.9; g.stroke();
+      for (let i = 0; i < 3; i++) {
+        const a = p * TAU + i * TAU / 3;
+        blob(g, 32 + Math.cos(a) * 13.8, 28 + Math.sin(a) * 13.8, 2.4, 2.4, css(mixRgb(col, [255, 255, 255], 0.6), 0.9));
+      }
+    } },
+};
 
 /**
- * The torch sprite, one per flame frame. The flame always shows at full strength; the cup and handle
- * dim with distance, but never below what the flame's own light gives them.
+ * The torch sprite, one per flame frame, painted finely. The flame always shows at full strength; the cup
+ * and handle dim with distance, but never below what the flame's own light gives them.
  */
+const TORCH_BOX = { x: 24, y: 2, w: 17, h: 43 }, TORCH_STANDOFF = 0.1, TORCH_RES = 5;
 function torchSprites() {
   if (Ray.torchSprites) return Ray.torchSprites;
-  const { x: bx, y: by, w, h } = TORCH_BOX;
-  Ray.torchSprites = [0, 1, 2].map(f => {
+  const { x: bx, y: by, w, h } = TORCH_BOX, pw = w * TORCH_RES, ph = h * TORCH_RES;
+  const layer = draw => {
+    const c = document.createElement('canvas'); c.width = pw; c.height = ph;
+    const g = c.getContext('2d'); g.scale(TORCH_RES, TORCH_RES); g.translate(-bx, -by); draw(g); return c;
+  };
+  const body = layer(drawTorchBody);
+  Ray.torchSprites = Array.from({ length: TORCH_FRAMES }, (_, f) => {
+    const flame = layer(g => drawTorchFlame(g, f));
     const levels = [];
     for (let k = 0; k <= 8; k++) {
-      const c = document.createElement('canvas');
-      c.width = w; c.height = h;
-      const g = c.getContext('2d'), img = g.createImageData(w, h);
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const px = torchSconce(bx + x, by + y, f);
-        if (!px) continue;
-        const b = px[3] ? 1 : Math.max(k / 8, 0.55), i = (y * w + x) * 4;
-        img.data[i] = px[0] * b; img.data[i + 1] = px[1] * b; img.data[i + 2] = px[2] * b; img.data[i + 3] = 255;
-      }
-      g.putImageData(img, 0, 0);
+      const c = document.createElement('canvas'); c.width = pw; c.height = ph;
+      const g = c.getContext('2d');
+      g.drawImage(body, 0, 0);
+      g.globalCompositeOperation = 'source-atop';
+      g.fillStyle = `rgba(8,5,12,${1 - Math.max(k / 8, 0.55)})`; g.fillRect(0, 0, pw, ph);
+      g.fillStyle = 'rgba(255,150,60,.18)'; g.fillRect(0, 0, pw, ph);                                  // the flame's warm light on the iron
+      g.globalCompositeOperation = 'source-over'; g.drawImage(flame, 0, 0);
       levels.push(c);
     }
     return { levels, aspect: w / h, height: h / 64, mount: by / 64 };
@@ -727,183 +1468,43 @@ function torchSprites() {
 }
 
 /**
- * Each painter gets a pixel (x, y, with y = 0 at the top of the wall), the wall's own colour there,
- * a variant, an animation frame and the wall's average colour. It returns the colour to show, and
- * optionally a fourth value, 0–1: how brightly that pixel shines by its own light.
+ * A wall texture with a decoration painted on it (and what of it shines), built the first time it is seen.
+ * Returns { tex: rgb bytes, glow: per-pixel shine 0–255 or null, size: its width and height in pixels }.
  */
-const WALL_DECOR = {
-  /** A burning torch in an iron sconce, with soot above it and its glow on the stone around. */
-  // In the explore view the flame, cup and handle stand out from the wall as a sprite (see torchSprites),
-  // so the wall is painted bare there; the battle walls paint the whole torch flat.
-  torch: { room: 4, hall: 2, frames: 3, paint(x, y, w, v, f, avg, bare) {
-    const s = !bare && torchSconce(x, y, f);
-    if (s) return s;
-    if (y >= 39 && y <= 47 && Math.abs(x - 32) <= 4) return scaleRgb(IRON, y === 39 || Math.abs(x - 32) === 4 ? 0.7 : 0.95);   // wall plate
-    if ((y === 43) && Math.abs(x - 32) <= 4) return [150, 150, 160];
-    let c = w;
-    if (y < 10 && Math.abs(x - 32) < 7 - y * 0.3) c = scaleRgb(c, 0.35 + y * 0.05);                         // soot
-    const d = Math.hypot(x - 32, (y - 18) * 0.9);
-    if (d < 27) { const g = 0.62 * (1 - d / 27) ** 1.5; return [...mixRgb(c, [c[0] * 1.25 + 20, c[1] * 1.0 + 6, c[2] * 0.7], g), g]; }
-    return c;
-  } },
-
-  /** A hanging banner in a heraldic colour, with a gold device and trim. */
-  banner: { room: 2.2, hall: 0.4, paint(x, y, w, v) {
-    const cloth = HERALDRY[v % HERALDRY.length], gold = [206, 164, 64];
-    if (y >= 3 && y <= 5 && x >= 15 && x <= 49) return scaleRgb([110, 74, 42], y === 3 ? 1.2 : 0.9);       // the rod
-    if (Math.hypot(x - 15, y - 4) < 2.4 || Math.hypot(x - 49, y - 4) < 2.4) return gold;
-    const bottom = 46 + (12 - Math.abs(x - 32)) * 0.6;
-    if (x >= 20 && x <= 44 && y > 5 && y <= bottom) {
-      const fold = 0.82 + 0.18 * Math.sin((x - 20) / 2.3);
-      if (x <= 21 || x >= 43 || y >= bottom - 1.6) return scaleRgb(gold, fold);
-      const dx = Math.abs(x - 32), cy = 25, r = Math.hypot(x - 32, y - cy);
-      const device = v % 3 === 0 ? r > 5 && r < 7.5
-        : v % 3 === 1 ? (dx < 1.6 && y > 13 && y < 38) || (Math.abs(y - 22) < 1.6 && dx < 8)
-        : Math.abs(y - (31 - dx * 0.9)) < 1.8 && dx < 9 || Math.abs(y - (39 - dx * 0.9)) < 1.8 && dx < 9;
-      return scaleRgb(device ? gold : cloth, fold * (1 - (y - 6) / 220));
-    }
-    if (x >= 45 && x <= 46 && y > 6 && y < bottom) return scaleRgb(w, 0.5);                             // its shadow
-    return w;
-  } },
-
-  /** A painted shield over two crossed swords. */
-  shield: { room: 1.2, hall: 0.2, paint(x, y, w, v) {
-    const dx = Math.abs(x - 32), halfW = y < 32 ? 12 : 12 * Math.sqrt(Math.max(0, 1 - ((y - 32) / 17) ** 2));
-    if (y >= 15 && y <= 49 && dx < halfW) {
-      const light = 1.12 - (x - 20) / 24 * 0.35;
-      if (y <= 16.5 || dx > halfW - 1.8) return scaleRgb([196, 160, 70], light);
-      const a = HERALDRY[v % HERALDRY.length], b = v & 1 ? [214, 206, 186] : [200, 160, 64];
-      if (Math.abs(y - (36 - dx * 0.8)) < 2) return scaleRgb(b, light);                                    // chevron
-      return scaleRgb(x < 32 ? a : mixRgb(a, b, 0.75), light);
-    }
-    for (const [ax, ay, bx, by] of [[13, 10, 51, 55], [51, 10, 13, 55]]) {
-      const ux = Math.sign(bx - ax);
-      if (segDist(x, y, ax + ux * 5, ay + 6, bx, by) < 1.4) return segDist(x, y, ax + ux * 5, ay + 6, bx, by) < 0.6 ? [212, 214, 226] : [140, 142, 156];
-      if (segDist(x, y, ax, ay, ax + ux * 5, ay + 6) < 1.3) return [92, 56, 30];                            // grip
-      if (segDist(x, y, ax + ux * 5 - 3, ay + 6 + 3 * ux, ax + ux * 5 + 3, ay + 6 - 3 * ux) < 1.1) return [200, 164, 70];   // crossguard
-      if (Math.hypot(x - ax, y - ay) < 1.8) return [200, 164, 70];                                         // pommel
-    }
-    if (y >= 17 && y <= 50 && Math.abs(x - 33.5) < (y < 33 ? 12 : 12 * Math.sqrt(Math.max(0, 1 - ((y - 33) / 17) ** 2)))) return scaleRgb(w, 0.5);
-    return w;
-  } },
-
-  /** A face carved in relief from the wall's own stone; some hold an iron ring in their mouths. */
-  mask: { room: 1, hall: 0.5, paint(x, y, w, v, f, avg) {
-    const dx = (x - 32) / 11, dy = (y - 28) / 13, d = dx * dx + dy * dy;
-    if (v & 1) { const r = Math.hypot(x - 32, y - 44); if (r > 3.8 && r < 5.4) return scaleRgb(IRON, x < 32 ? 1.4 : 0.9); }
-    if (d < 1) {
-      const nz = Math.sqrt(1 - d), s = 0.78 + (-dx * 0.35 - dy * 0.45 + nz * 0.55) * 0.6;
-      if (Math.hypot(x - 27.5, (y - 25) * 1.6) < 2.3 || Math.hypot(x - 36.5, (y - 25) * 1.6) < 2.3) return [16, 12, 12];
-      if (Math.hypot(x - 32, (y - 36) * 1.4) < 3.4) return [14, 10, 10];                                   // open mouth
-      if (y >= 21 && y <= 22 && Math.abs(x - 32) < 8) return scaleRgb(avg, 1.35);                          // brow
-      if (Math.abs(x - 32) < 1.6 && y >= 25 && y <= 31) return scaleRgb(avg, x > 32 ? 0.8 : 1.3);          // nose
-      return scaleRgb(avg, d > 0.82 ? s * 0.6 : s);
-    }
-    if (d < 1.25 && x > 30 && y > 26) return scaleRgb(w, 0.5);
-    return w;
-  } },
-
-  /** A small arched niche with three lit candles. */
-  candles: { room: 1.1, hall: 0.6, paint(x, y, w, v, f, avg) {
-    const cx = 32, half = 10, top = 18, bottom = 44;
-    if (y >= 44 && y <= 46 && Math.abs(x - cx) <= 12) return scaleRgb(avg, y === 46 ? 0.6 : 1.25);       // sill
-    if (!inArch(x, y, cx, half, top, bottom)) return w;
-    if (archDepth(x, y, cx, half, top, bottom) < 1.5) return scaleRgb(avg, 0.55);
-    for (const [px, tip] of [[26, 37], [32, 34], [38, 39]]) {
-      const fd = Math.hypot(x - px, (y - tip + 4) * 0.5);
-      if (fd < 2.2) return fd < 1 ? [255, 248, 210, 1] : [255, 170, 60, 1];
-      if (Math.abs(x - px + 0.5) <= 1 && y >= tip && y < 44) return [x < px ? 236 : 196, x < px ? 226 : 184, x < px ? 200 : 156, 0.45];
-    }
-    const g = 0.55 * Math.max(0, 1 - Math.hypot(x - 32, y - 33) / 15);
-    return [...mixRgb(scaleRgb(avg, 0.22), [120, 70, 30], g), g];
-  } },
-
-  /** A bone-lined niche with a skull on its ledge. */
-  skull: { room: 0.8, hall: 1.2, paint(x, y, w, v, f, avg) {
-    const cx = 32, half = 12, top = 14, bottom = 44;
-    if (y >= 44 && y <= 47 && Math.abs(x - cx) <= 14) return scaleRgb(avg, y === 47 ? 0.5 : 1.2);
-    if (!inArch(x, y, cx, half, top, bottom)) return w;
-    const rim = archDepth(x, y, cx, half, top, bottom);
-    if (rim < 2) return scaleRgb(avg, rim < 1 ? 0.5 : 1.25);
-    const bone = scaleRgb([198, 188, 160], 1.1 - (x - 25) / 14 * 0.35);
-    if (Math.hypot(x - 29.5, y - 36) < 1.9 || Math.hypot(x - 34.5, y - 36) < 1.9) return [22, 16, 14];
-    if (Math.abs(x - 32) < 0.8 && y >= 38 && y <= 39) return [22, 16, 14];
-    if (Math.hypot(x - 32, (y - 35) * 1.05) < 7 && y <= 40) return bone;
-    if (Math.abs(x - 32) <= 4 && y > 40 && y <= 43) return y === 42 && (x & 1) ? [30, 24, 20] : bone;
-    if (v & 1 && Math.abs(y - 42.5) < 1 && Math.abs(x - 32) > 6 && Math.abs(x - 32) < 10) return scaleRgb(bone, 0.85);   // a bone beside it
-    return scaleRgb(avg, 0.16 + (y - top) / (bottom - top) * 0.14);
-  } },
-
-  /** Two chains with shackles hanging from rings. */
-  chains: { room: 0.8, hall: 1.4, paint(x, y, w, v) {
-    const iron = (x, y) => {
-      for (const cx of v & 1 ? [32] : [22, 42]) {
-        const r = Math.hypot(x - cx, y - 10);
-        if (r > 1.5 && r < 3.2) return 1;
-        if (y > 12 && y < 34) {
-          const link = ((y - 13) >> 2) & 1, ly = (y - 13) & 3;
-          if (link ? x === cx : Math.abs(x - cx) === 1 || (Math.abs(x - cx) < 1 && (ly === 0 || ly === 3))) return link ? 0.8 : 1.15;
-        }
-        const c = Math.hypot(x - cx, y - 37.5);
-        if (y >= 34 && c > 2.4 && c < 4.2) return 1.3;
-      }
-      return 0;
-    };
-    const k = iron(x, y);
-    if (k) return scaleRgb(IRON, k);
-    if (iron(x - 1, y - 1)) return scaleRgb(w, 0.45);
-    return w;
-  } },
-
-  /** An iron drain grate low on the wall, with a damp stain trickling down to it. */
-  grate: { room: 0.4, hall: 1.2, paint(x, y, w, v) {
-    if (x >= 16 && x <= 48 && y >= 38 && y <= 61) {
-      const arch = y < 44 && Math.hypot(x - 32, (y - 44) * 2.6) > 16;
-      if (arch) return w;
-      if (x <= 18 || x >= 46 || y >= 59 || Math.hypot(x - 32, (y - 44) * 2.6) > 13.5 && y < 44) return scaleRgb(IRON, x <= 18 || y < 44 ? 1.25 : 0.8);
-      if ((x - 19) % 5 < 2) return scaleRgb(IRON, (x - 19) % 5 ? 0.7 : 1.2);
-      if ((y - 45) % 7 === 0) return scaleRgb(IRON, 0.9);
-      return [8 + hash(x, y, 5) * 6, 9, 11];
-    }
-    if (y > 61 && Math.abs(x - 32 - Math.sin(x) * 0.5) < 6) return mixRgb(scaleRgb(w, 0.5), [40, 64, 30], 0.45);   // slime spilling out
-    const drip = Math.abs(x - 32 - Math.sin(y / 4) * 1.2) < 1.2 + (38 - y) * 0.03;
-    if (y > 14 && y < 38 && drip) return mixRgb(scaleRgb(w, 0.75), [40, 60, 32], 0.2);
-    return w;
-  } },
-
-  /** A cobweb strung across the top corner. */
-  cobweb: { room: 0.8, hall: 2, paint(x, y, w, v) {
-    const cx = v & 1 ? 63 - x : x, r = Math.hypot(cx, y), a = Math.atan2(y, cx);
-    if (r > 34) return w;
-    const strand = [0.1, 0.45, 0.8, 1.15, 1.47].some(s => Math.abs(a - s) * r < 0.75);
-    const ring = [6, 11, 17, 23, 29].some(R => Math.abs(r - R - 1.6 * Math.abs(Math.sin(a * 5.6))) < 0.65);
-    if (strand || ring) return mixRgb(w, [215, 215, 225], r < 5 ? 0.85 : 0.68);
-    return r < 30 ? mixRgb(w, [150, 150, 160], 0.08) : w;                                                // a dusty haze
-  } },
-
-  /** A long crack running down the wall, with a couple of branches. */
-  crack: { room: 0.8, hall: 1.6, paint(x, y, w, v) {
-    const px = yy => 30 + 6 * Math.sin(yy / 7 + v * 1.7) + 2.5 * Math.sin(yy / 3.1 + v);
-    const main = y > 2 && y < 56 && Math.abs(x - px(y)) < 0.9;
-    const branch = segDist(x, y, px(22), 22, px(22) - 12, 33) < 0.7 || segDist(x, y, px(38), 38, px(38) + 10, 48) < 0.7;
-    if (main || branch) return scaleRgb(w, 0.25);
-    if (y > 2 && y < 56 && Math.abs(x - px(y) - 1.5) < 0.6) return scaleRgb(w, 1.15);
-    return w;
-  } },
-
-  /** A rune circle cut into the stone, glowing faintly. */
-  rune: { room: 0.4, hall: 0.4, paint(x, y, w, v) {
-    const col = [[170, 120, 255], [90, 230, 200], [255, 96, 70]][v % 3], cx = 32, cy = 28, r = Math.hypot(x - cx, y - cy);
-    const glyph = r > 11 && r < 12.6
-      || (v % 3 === 0 ? [[32, 19, 40, 34], [40, 34, 24, 34], [24, 34, 32, 19]]
-        : v % 3 === 1 ? [[32, 19, 32, 38], [32, 26, 25, 19], [32, 26, 39, 19]]
-        : [[24, 28, 32, 22], [32, 22, 40, 28], [40, 28, 32, 34], [32, 34, 24, 28]]).some(s => segDist(x, y, ...s) < 0.85);
-    if (glyph) return [...col, 0.95];
-    if (v % 3 === 2 && r < 2.2) return [...col, 0.95];
-    if (r < 20) { const g = 0.2 * (1 - r / 20); return [...mixRgb(w, col, g), g]; }
-    return w;
-  } },
-};
+function decoratedTexture(textures, cell, decor, frame, bare = false) {
+  const cache = textures.decor || (textures.decor = {}), key = `${cell}:${decor.id}:${decor.v}:${frame}${bare ? ':bare' : ''}`;
+  if (cache[key]) return cache[key];
+  const base = textures[cell] || textures[MAP.WALL], avg = [0, 0, 0];
+  for (let i = 0; i < base.length; i += 3) { avg[0] += base[i]; avg[1] += base[i + 1]; avg[2] += base[i + 2]; }
+  for (let k = 0; k < 3; k++) avg[k] /= 4096;
+  const R = DECOR_RES, sc = R / 64, art = WALL_DECOR[decor.id], info = { avg, bare }, hi = base.hi && R === HI_RES ? base.hi : null;
+  // The wall's own stone, each texel doubled, then the decoration over it, then what shines.
+  const canvas = document.createElement('canvas'); canvas.width = canvas.height = R;
+  const g = canvas.getContext('2d'), img = g.createImageData(R, R);
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) {
+    const s = hi ? (y * R + x) * 3 : (((y / sc) | 0) * 64 + ((x / sc) | 0)) * 3, i = (y * R + x) * 4, src = hi || base;
+    img.data[i] = src[s]; img.data[i + 1] = src[s + 1]; img.data[i + 2] = src[s + 2]; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  g.save(); g.scale(sc, sc); art.draw(g, decor.v, frame, info); g.restore();
+  let shine = null;
+  if (art.shine) {
+    shine = document.createElement('canvas'); shine.width = shine.height = R;
+    const sg = shine.getContext('2d'); sg.scale(sc, sc); art.shine(sg, decor.v, frame, info);
+    g.drawImage(shine, 0, 0);
+  }
+  const px = g.getImageData(0, 0, R, R).data, tex = new Uint8Array(R * R * 3);
+  for (let p = 0; p < R * R; p++) { tex[p * 3] = px[p * 4]; tex[p * 3 + 1] = px[p * 4 + 1]; tex[p * 3 + 2] = px[p * 4 + 2]; }
+  let glow = null;
+  if (shine) {
+    const sp = shine.getContext('2d').getImageData(0, 0, R, R).data;
+    glow = new Uint8Array(R * R);
+    let any = false;
+    for (let p = 0; p < R * R; p++) if ((glow[p] = sp[p * 4 + 3])) any = true;
+    if (!any) glow = null;
+  }
+  return (cache[key] = { tex, glow, size: R });
+}
 
 /** How much more (or less) often each decoration shows up with each wall style. */
 const STYLE_DECOR = {
@@ -952,23 +1553,6 @@ function wallDecorMap(floor, styleId) {
   map.torches = torches;
   Ray.decorMaps.set(floor.grid, map);
   return map;
-}
-
-/** A wall texture with a decoration painted on it (and what of it shines), built the first time it is seen. */
-function decoratedTexture(textures, cell, decor, frame, bare = false) {
-  const cache = textures.decor || (textures.decor = {}), key = `${cell}:${decor.id}:${decor.v}:${frame}${bare ? ':bare' : ''}`;
-  if (cache[key]) return cache[key];
-  const base = textures[cell] || textures[MAP.WALL], avg = [0, 0, 0];
-  for (let i = 0; i < base.length; i += 3) { avg[0] += base[i]; avg[1] += base[i + 1]; avg[2] += base[i + 2]; }
-  for (let k = 0; k < 3; k++) avg[k] /= 4096;
-  const glow = new Uint8Array(64 * 64), paint = WALL_DECOR[decor.id].paint;
-  let shines = false;
-  const tex = makeTexture((x, y) => {
-    const i = (y * 64 + x) * 3, out = paint(x, y, [base[i], base[i + 1], base[i + 2]], decor.v, frame, avg, bare);
-    if (out.length > 3 && out[3] > 0) { glow[y * 64 + x] = clamp(Math.round(out[3] * 255), 0, 255); shines = true; }
-    return out;
-  });
-  return (cache[key] = { tex, glow: shines ? glow : null });
 }
 
 /**
@@ -1457,17 +2041,256 @@ function paintLadder(g, w, h) {
   for (let y = 12; y < h - 4; y += 14) limb(g, w * 0.36, y, w * 0.64, y, 3, '#9a6a3a');
 }
 
-function paintStairs(g, w, h) {
-  g.fillStyle = '#4e4759'; g.fillRect(8, 10, w - 16, h - 10);                          // stone frame
-  g.fillStyle = '#1a1620';
-  g.beginPath(); g.moveTo(24, h); g.lineTo(24, 46); g.arc(w / 2, 46, w / 2 - 24, Math.PI, 0); g.lineTo(w - 24, h); g.closePath(); g.fill();
-  for (let i = 0; i < 6; i++) {                                                         // steps going down
-    const y = h - 6 - i * 12, inset = 26 + i * 7;
-    g.fillStyle = `rgb(${70 - i * 9},${64 - i * 8},${76 - i * 9})`;
-    g.fillRect(inset, y, w - inset * 2, 7);
+/* ---- The stairs ----
+ * A stone archway on two pillars with torches guttering on both, set into the face of a stairs block.
+ * Going down: its keystone carved with a downward sign, worn steps sinking between close stone walls
+ * into the dark, a cold light breathing up from far below with mist and motes drifting up the steps.
+ * Going up: an upward sign, steps climbing away into warm light falling from the floor above, with dust
+ * drifting down through it. Animated in STAIRS_FRAMES.
+ */
+const STAIRS_FRAMES = 8;
+const STAIRS = { cx: 70, spring: 50, rIn: 38, rOut: 50, pillarL: [10, 32], pillarR: [108, 130], steps: 7, deep: [70, 60] };
+
+/** The arch's opening (the stairwell), as a path. */
+function stairsOpening(g, h) {
+  const S = STAIRS;
+  g.beginPath(); g.moveTo(S.cx - S.rIn, h); g.lineTo(S.cx - S.rIn, S.spring); g.arc(S.cx, S.spring, S.rIn, Math.PI, 0); g.lineTo(S.cx + S.rIn, h); g.closePath();
+}
+
+/** Where step i (0 nearest) sits: its tread's top, its riser's bottom, and how far in from each side. */
+function stairStep(i, h) {
+  const t = i / STAIRS.steps, top = h - 10 - i * 9.5 + i * i * 0.35, inset = 4 + i * 4.2;
+  return { top, bottom: top + 9.5 - i * 0.6, inset, fade: 1 - t * 0.85 };
+}
+
+/** The sign carved in the keystone: a double chevron pointing the way the stairs go. */
+function keystoneSign(g, cx, kt, up) {
+  const a = up ? 8 : 4, b = up ? 4 : 8;
+  g.beginPath();
+  for (const o of [0, 4]) { g.moveTo(cx - 3.5, kt + a + o); g.lineTo(cx, kt + b + o); g.lineTo(cx + 3.5, kt + a + o); }
+  g.stroke();
+}
+
+/** Where step i (0 nearest) of the stairs up sits: its riser's top and bottom, and how far in from each side. */
+function riseStep(i, h) {
+  const bottom = h - 1 - i * 10.2 + i * i * 0.32, inset = 3 + i * 4.4;
+  return { bottom, top: bottom - (10.2 - i * 0.62), inset, lit: 0.55 + i * 0.09 };
+}
+const RISE_STEPS = 8;
+
+/** The stairwell of the stairs up: steps climbing away between stone walls toward light from above. */
+function paintStairwellUp(g, h, rnd) {
+  const S = STAIRS, cx = S.cx, L = cx - S.rIn, R = cx + S.rIn, last = riseStep(RISE_STEPS - 1, h);
+  const sky = g.createLinearGradient(0, S.spring - S.rIn, 0, h);                   // light falling from above, dark below
+  sky.addColorStop(0, '#7a5a3a'); sky.addColorStop(0.35, '#3a2c24'); sky.addColorStop(1, '#16121a');
+  g.fillStyle = sky; g.fillRect(L, S.spring - S.rIn, S.rIn * 2, h);
+  for (const side of [-1, 1]) {                                                    // the side walls, rising away
+    const x0 = side < 0 ? L : R, xi = side < 0 ? L + last.inset : R - last.inset;
+    g.beginPath(); g.moveTo(x0, S.spring - S.rIn); g.lineTo(xi, S.spring - S.rIn); g.lineTo(xi, last.top); g.lineTo(x0, h); g.closePath();
+    const wall = g.createLinearGradient(0, S.spring - S.rIn, 0, h);
+    wall.addColorStop(0, side < 0 ? '#6a5446' : '#54443a'); wall.addColorStop(0.5, side < 0 ? '#3e3644' : '#2e2834'); wall.addColorStop(1, '#141018');
+    g.fillStyle = wall; g.fill();
+    g.strokeStyle = 'rgba(0,0,0,.4)'; g.lineWidth = 0.6;                           // block courses climbing with the steps
+    for (let k = 1; k < 7; k++) { const t = k / 7; g.beginPath(); g.moveTo(x0, mix(S.spring - S.rIn, h, t)); g.lineTo(xi, mix(S.spring - S.rIn, last.top, t)); g.stroke(); }
   }
-  softGlow(g, w / 2, 40, 26, 'rgba(160,140,255,.45)');
-  g.strokeStyle = '#2e2836'; g.lineWidth = 3; g.strokeRect(8, 10, w - 16, h - 10);
+  // The stairwell's ceiling, sloping up out of sight.
+  const lid = g.createLinearGradient(0, S.spring - S.rIn, 0, last.top);
+  lid.addColorStop(0, 'rgba(20,14,12,.85)'); lid.addColorStop(1, 'rgba(20,14,12,0)');
+  g.fillStyle = lid; g.fillRect(L + last.inset, S.spring - S.rIn, (S.rIn - last.inset) * 2, last.top - S.spring + S.rIn);
+  for (let i = RISE_STEPS - 1; i >= 0; i--) {                                      // steps, far (high) to near (low)
+    const s = riseStep(i, h), x0 = L + s.inset, x1 = R - s.inset;
+    const riser = g.createLinearGradient(0, s.top, 0, s.bottom);
+    riser.addColorStop(0, shadeHex('#8a7a70', s.lit)); riser.addColorStop(1, shadeHex('#4a4048', s.lit));
+    g.fillStyle = riser; g.fillRect(x0, s.top, x1 - x0, s.bottom - s.top);
+    const tread = Math.max(0, 3.4 - i * 0.7);                                      // the near treads still show from above
+    if (tread > 0.3) { g.fillStyle = shadeHex('#b0a294', s.lit); g.fillRect(x0, s.top - tread, x1 - x0, tread); }
+    g.fillStyle = `rgba(255,220,170,${0.1 + i * 0.03})`; g.fillRect(x0, s.top, x1 - x0, 1);   // the nosing catches the light
+    g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(x0, s.bottom - 1, x1 - x0, 1);
+    for (let k = 0; k < 2; k++) { const jx = x0 + (x1 - x0) * (0.33 + k * 0.33 + (rnd() - 0.5) * 0.1); limb(g, jx, s.top, jx, s.bottom, 0.5, 'rgba(0,0,0,.35)'); }
+    const wear = g.createRadialGradient(cx, s.top, 1, cx, s.top, (x1 - x0) / 2);   // worn smooth in the middle
+    wear.addColorStop(0, 'rgba(255,240,210,.14)'); wear.addColorStop(1, 'rgba(255,240,210,0)');
+    g.fillStyle = wear; g.fillRect(x0, s.top - tread, x1 - x0, tread + 3);
+    if (i < 3 && rnd() < 0.8) polygon(g, [[x0 + 2, s.top], [x0 + 6, s.top], [x0 + 3, s.top + 2.4]], 'rgba(0,0,0,.45)');   // a chipped corner
+  }
+  for (let k = 0; k < 6; k++) ball(g, L + 6 + rnd() * (S.rIn * 2 - 12), h - 2 - rnd() * 3, 0.5 + rnd() * 0.6, 'rgba(30,26,36,.8)');   // grit
+}
+
+function paintStairs(g, w, h, f, up = false) {
+  const S = STAIRS, cx = S.cx, rnd = seededRandom(303);
+  // Shadow at the foot of the pillars.
+  g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(6, h - 2, w - 12, 2);
+  blob(g, cx, h - 3, 66, 6, 'rgba(0,0,0,.4)');
+
+  // The stairwell: dark walls closing in, steps going down into black (or climbing toward the light).
+  g.save(); stairsOpening(g, h); g.clip();
+  if (up) { paintStairwellUp(g, h, rnd); g.restore(); } else {
+  const pit = g.createLinearGradient(0, S.spring - S.rIn, 0, h);
+  pit.addColorStop(0, '#06050a'); pit.addColorStop(0.55, '#0e0c14'); pit.addColorStop(1, '#1a1622');
+  g.fillStyle = pit; g.fillRect(cx - S.rIn, S.spring - S.rIn, S.rIn * 2, h);
+  const L = cx - S.rIn, R = cx + S.rIn;
+  for (const side of [-1, 1]) {                                                        // the side walls, receding
+    const x0 = side < 0 ? L : R, last = stairStep(S.steps - 1, h);
+    const xi = side < 0 ? L + last.inset : R - last.inset;
+    g.beginPath(); g.moveTo(x0, S.spring - S.rIn * 0.4); g.lineTo(xi, last.top - 30); g.lineTo(xi, last.bottom); g.lineTo(x0, h); g.closePath();
+    const wall = g.createLinearGradient(x0, 0, xi, 0);
+    wall.addColorStop(0, side < 0 ? '#3e3848' : '#2a2632'); wall.addColorStop(1, '#0c0a10');
+    g.fillStyle = wall; g.fill();
+    g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 0.6;                               // block courses running away
+    for (let k = 1; k < 6; k++) {
+      const yy0 = mix(S.spring - S.rIn * 0.4, h, k / 6), yy1 = mix(last.top - 30, last.bottom, k / 6);
+      g.beginPath(); g.moveTo(x0, yy0); g.lineTo(xi, yy1); g.stroke();
+    }
+  }
+  for (let i = S.steps - 1; i >= 0; i--) {                                              // steps, far to near
+    const s = stairStep(i, h), x0 = L + s.inset, x1 = R - s.inset, tread = 3.6 - i * 0.25;
+    const riser = g.createLinearGradient(0, s.top + tread, 0, s.bottom);
+    riser.addColorStop(0, shadeHex('#5a5466', s.fade)); riser.addColorStop(1, shadeHex('#2e2a36', s.fade));
+    g.fillStyle = riser; g.fillRect(x0, s.top + tread, x1 - x0, s.bottom - s.top - tread);
+    g.fillStyle = shadeHex('#9a94a8', s.fade); g.fillRect(x0, s.top, x1 - x0, tread);    // the lit tread
+    g.fillStyle = `rgba(0,0,0,${0.35 * s.fade})`; g.fillRect(x0, s.top + tread, x1 - x0, 0.8);   // its nosing's shadow
+    const wear = g.createRadialGradient(cx, s.top + tread / 2, 1, cx, s.top + tread / 2, (x1 - x0) / 2);   // worn hollow in the middle
+    wear.addColorStop(0, `rgba(255,255,255,${0.12 * s.fade})`); wear.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = wear; g.fillRect(x0, s.top, x1 - x0, tread);
+    for (let k = 0; k < 3; k++) { const jx = x0 + (x1 - x0) * (0.25 + k * 0.25 + (rnd() - 0.5) * 0.1); limb(g, jx, s.top + tread, jx, s.bottom, 0.5, `rgba(0,0,0,${0.4 * s.fade})`); }
+    if (i < 3 && rnd() < 0.8) polygon(g, [[x1 - 6, s.top], [x1 - 2, s.top], [x1 - 3, s.top + 2.4]], 'rgba(0,0,0,.5)');   // a chipped corner
+    if (i < 2) for (let k = 0; k < 4; k++) ball(g, x0 + 3 + rnd() * (x1 - x0 - 6), s.top + 0.8 + rnd() * 1.6, 0.5 + rnd() * 0.5, 'rgba(30,26,36,.8)');   // grit
+  }
+  g.restore();
+  }
+
+  // The pillars: stacked blocks on a plinth, under a moulded capital.
+  for (const [x0, x1] of [S.pillarL, S.pillarR]) {
+    g.save(); g.beginPath(); g.rect(x0, S.spring - 6, x1 - x0, h - (S.spring - 6)); g.clip();
+    paintStoneFace(g, x0, S.spring - 6, x1, h, rnd, 4, 1, 0.92); g.restore();
+    g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 1; g.strokeRect(x0, S.spring - 6, x1 - x0, h - (S.spring - 6));
+    const plinth = g.createLinearGradient(0, h - 12, 0, h);
+    plinth.addColorStop(0, STONE.light); plinth.addColorStop(1, STONE.dark);
+    g.fillStyle = plinth; g.fillRect(x0 - 3, h - 12, x1 - x0 + 6, 12); g.strokeRect(x0 - 3, h - 12, x1 - x0 + 6, 12);
+    limb(g, x0 - 2, h - 11.4, x1 + 2, h - 11.4, 0.6, 'rgba(255,255,255,.3)');
+    g.fillStyle = STONE.light; g.fillRect(x0 - 3, S.spring - 10, x1 - x0 + 6, 5); g.strokeRect(x0 - 3, S.spring - 10, x1 - x0 + 6, 5);   // capital
+    g.fillStyle = STONE.base; g.fillRect(x0 - 1.5, S.spring - 5, x1 - x0 + 3, 2.5);
+    for (let k = 0; k < 5; k++) {                                                       // moss and rubble at the foot
+      g.fillStyle = `rgba(70,${110 + rnd() * 40},50,.55)`; g.beginPath(); g.ellipse(x0 + rnd() * (x1 - x0), h - 12 + rnd() * 2, 2 + rnd() * 2, 1 + rnd(), 0, 0, TAU); g.fill();
+    }
+    paintCrack(g, x0 + 6 + rnd() * 8, S.spring + 4, 5, rnd, x0 < cx ? 1 : -1);
+  }
+  for (const [x, y, r] of [[6, h - 2.5, 2.4], [11, h - 1.8, 1.6], [134, h - 2.2, 2.2]]) { ball(g, x + 0.4, y + 0.4, r, 'rgba(0,0,0,.5)'); ball(g, x, y, r, STONE.base); ball(g, x - r * 0.3, y - r * 0.3, r * 0.4, STONE.light); }
+
+  // The arch: a ring of wedge-shaped stones, a keystone standing proud.
+  const n = 9;
+  for (let i = 0; i < n; i++) {
+    if (i === (n - 1) / 2) continue;
+    const a0 = Math.PI + i * Math.PI / n, a1 = a0 + Math.PI / n;
+    g.beginPath(); g.arc(cx, S.spring, S.rOut, a0, a1); g.arc(cx, S.spring, S.rIn, a1, a0, true); g.closePath();
+    const mid = (a0 + a1) / 2, tone = 0.85 + (i % 2) * 0.12 + (Math.cos(mid) < 0 ? 0.1 : -0.05);
+    const vg = g.createLinearGradient(cx + Math.cos(mid) * S.rIn, S.spring + Math.sin(mid) * S.rIn, cx + Math.cos(mid) * S.rOut, S.spring + Math.sin(mid) * S.rOut);
+    vg.addColorStop(0, shadeHex(STONE.light, tone)); vg.addColorStop(1, shadeHex(STONE.base, tone));
+    g.fillStyle = vg; g.fill(); g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 0.9; g.stroke();
+    for (let k = 0; k < 4; k++) { const a = a0 + rnd() * (a1 - a0), r = S.rIn + 2 + rnd() * 9; ball(g, cx + Math.cos(a) * r, S.spring + Math.sin(a) * r, 0.4 + rnd() * 0.4, rnd() < 0.5 ? 'rgba(0,0,0,.3)' : 'rgba(255,255,255,.15)'); }
+  }
+  g.strokeStyle = 'rgba(255,255,255,.18)'; g.lineWidth = 0.8; g.beginPath(); g.arc(cx, S.spring, S.rIn + 0.6, Math.PI * 1.05, Math.PI * 1.6); g.stroke();   // lit inner edge
+  // Keystone, with a chevron carved in it pointing the way the stairs go.
+  const kt = S.spring - S.rOut - 4, kb = S.spring - S.rIn + 3;
+  polygon(g, [[cx - 7.5, kt], [cx + 7.5, kt], [cx + 5, kb], [cx - 5, kb]], STONE.light, 'rgba(0,0,0,.65)', 1);
+  polygon(g, [[cx - 7.5, kt], [cx - 5, kb], [cx - 3.5, kb], [cx - 5.5, kt]], 'rgba(255,255,255,.15)');
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  g.strokeStyle = '#1e1828'; g.lineWidth = 1.6; keystoneSign(g, cx, kt, up);
+  // A cobweb in the corner between the arch and the left pillar.
+  g.save(); g.translate(S.pillarL[1], S.spring - 10); g.strokeStyle = 'rgba(220,220,230,.45)'; g.lineWidth = 0.35;
+  for (const a of [-0.2, 0.35, 0.9]) { g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a) * 12, Math.sin(a) * 12); g.stroke(); }
+  for (const r of [4, 8, 11]) { g.beginPath(); g.moveTo(Math.cos(-0.2) * r, Math.sin(-0.2) * r); g.quadraticCurveTo(Math.cos(0.1) * r * 0.8, Math.sin(0.1) * r * 0.8, Math.cos(0.35) * r, Math.sin(0.35) * r); g.quadraticCurveTo(Math.cos(0.62) * r * 0.8, Math.sin(0.62) * r * 0.8, Math.cos(0.9) * r, Math.sin(0.9) * r); g.stroke(); }
+  g.restore();
+
+  // Torch brackets on the pillars (their flames are in the glow).
+  for (const x of [21, 119]) {
+    roundRectPath(g, x - 3, 64, 6, 8, 1); g.fillStyle = IRON_CSS.mid; g.fill(); g.strokeStyle = 'rgba(0,0,0,.7)'; g.lineWidth = 0.5; g.stroke();
+    rivet(g, x, 66, 0.6); rivet(g, x, 70, 0.6);
+    limb(g, x, 64, x, 58, 1.6, IRON_CSS.dark);
+    g.fillStyle = IRON_CSS.mid; g.beginPath(); g.moveTo(x - 4.5, 54); g.lineTo(x + 4.5, 54); g.lineTo(x + 2, 58.5); g.lineTo(x - 2, 58.5); g.closePath(); g.fill(); g.stroke();
+    limb(g, x - 4.6, 54, x + 4.6, 54, 1, IRON_CSS.lit);
+    blob(g, x, 44, 7, 9, 'rgba(10,6,4,.45)');                                           // soot on the stone above
+  }
+}
+
+/** What glows at the stairs: light breathing up from the depths, mist and motes on the steps, the torches. */
+function paintStairsGlow(g, w, h, f, up = false) {
+  const S = STAIRS, cx = S.cx, p = f, pulse = 0.5 + 0.5 * Math.sin(p * TAU);
+  g.save(); stairsOpening(g, h); g.clip();
+  if (up) {
+    // Warm light falling down the stairs from the floor above, dust drifting through it.
+    const last = riseStep(RISE_STEPS - 1, h);
+    blob(g, cx, S.spring - S.rIn * 0.5, 34 + pulse * 4, 26 + pulse * 3, `rgba(255,200,130,${0.3 + 0.1 * pulse})`, 'rgba(255,190,120,0)');
+    const shaft = g.createLinearGradient(0, S.spring - S.rIn, 0, h);
+    shaft.addColorStop(0, `rgba(255,210,150,${0.22 + 0.06 * pulse})`); shaft.addColorStop(1, 'rgba(255,210,150,0)');
+    g.fillStyle = shaft; g.beginPath(); g.moveTo(cx - 10, S.spring - S.rIn); g.lineTo(cx + 18, S.spring - S.rIn); g.lineTo(cx + 34, h); g.lineTo(cx - 14, h); g.closePath(); g.fill();
+    for (let i = RISE_STEPS - 1; i >= RISE_STEPS - 5; i--) {                       // the light on the upper steps' edges
+      const s = riseStep(i, h);
+      g.fillStyle = `rgba(255,215,160,${(0.18 + 0.08 * pulse) * (i - RISE_STEPS + 6) / 5})`; g.fillRect(cx - S.rIn + s.inset, s.top - 0.5, (S.rIn - s.inset) * 2, 1.4);
+    }
+    for (let k = 0; k < 7; k++) {                                                  // dust motes sinking through the light
+      const q = (p + k / 7) % 1, x = cx - 12 + k * 5 + Math.sin((q * 2 + k) * TAU) * 3, y = mix(last.top - 6, h - 20, q);
+      ball(g, x, y, 0.7, `rgba(255,235,200,${0.8 * Math.sin(q * Math.PI)})`);
+    }
+  } else {
+  const far = stairStep(S.steps - 1, h);
+  blob(g, cx, far.top + 2, 30 + pulse * 6, 20 + pulse * 4, `rgba(120,140,255,${0.32 + 0.15 * pulse})`, 'rgba(100,120,255,0)');
+  blob(g, cx, far.top + 4, 12, 5, `rgba(190,200,255,${0.5 + 0.2 * pulse})`);
+  for (let k = 0; k < 3; k++) {                                                          // mist creeping up the steps
+    const q = (p + k / 3) % 1, y = mix(far.top + 6, h - 10, 1 - q), x = cx + Math.sin((q + k) * TAU) * 8;
+    blob(g, x, y, 22 + q * 10, 3 + q * 2, `rgba(170,180,230,${0.22 * Math.sin(q * Math.PI)})`);
+  }
+  for (let k = 0; k < 6; k++) {                                                          // motes of the cold light rising
+    const q = (p + k / 6) % 1, x = cx - 20 + k * 8 + Math.sin((q * 2 + k) * TAU) * 2.5, y = far.top + 6 - q * 34;
+    ball(g, x, y, 0.8, `rgba(210,220,255,${0.9 * Math.sin(q * Math.PI)})`);
+  }
+  // The light catching the far steps' edges.
+  for (let i = S.steps - 1; i >= S.steps - 4; i--) {
+    const s = stairStep(i, h);
+    g.fillStyle = `rgba(150,165,255,${(0.22 + 0.1 * pulse) * (i - S.steps + 5) / 4})`; g.fillRect(cx - S.rIn + s.inset, s.top, (S.rIn - s.inset) * 2, 1.2);
+  }
+  }
+  g.restore();
+  // Torch flames, flickering out of step with each other, their warm light on the pillars.
+  [21, 119].forEach((x, i) => {
+    const q = (p + i * 0.45) % 1, sway = Math.sin(q * TAU), tall = 12 + Math.sin(q * TAU * 2) * 1.5;
+    blob(g, x, 46, 20, 22, 'rgba(255,160,70,.32)', 'rgba(255,140,60,0)');
+    paintFlame(g, x, 54.2, 3.4, tall, sway * 1.6);
+    ball(g, x, 53.4, 1.6, 'rgba(255,250,225,.9)');
+    for (let k = 0; k < 2; k++) { const r = (q + k / 2) % 1; ball(g, x + Math.sin((r + k) * 6) * 2, 40 - r * 10, 0.4 * (1 - r) + 0.2, `rgba(255,200,90,${1 - r})`); }
+  });
+  // The keystone's sign glows faintly.
+  const kt = S.spring - S.rOut - 4;
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  g.strokeStyle = up ? `rgba(255,200,120,${0.35 + 0.3 * pulse})` : `rgba(150,170,255,${0.35 + 0.3 * pulse})`; g.lineWidth = 1;
+  keystoneSign(g, cx, kt, up);
+}
+
+/**
+ * The face of a stairs block, looking onto its landing: the archway painted over the wall's own stone,
+ * at a fine resolution (the stairs are seen close and head on), with what glows as its light map.
+ * One per direction and frame, made the first time it is seen.
+ */
+const STAIRS_FACE_RES = 256;
+function stairsFace(textures, up, frame) {
+  const cache = textures.stairsFaces || (textures.stairsFaces = {}), key = (up ? 'u' : 'd') + frame;
+  if (cache[key]) return cache[key];
+  const R = STAIRS_FACE_RES, base = textures[MAP.WALL], src = base.hi || base, ss = base.hi ? HI_RES : 64, k = R / ss;
+  const canvas = document.createElement('canvas'); canvas.width = canvas.height = R;
+  const g = canvas.getContext('2d'), img = g.createImageData(R, R);
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) {
+    const s = (((y / k) | 0) * ss + ((x / k) | 0)) * 3, i = (y * R + x) * 4;
+    img.data[i] = src[s]; img.data[i + 1] = src[s + 1]; img.data[i + 2] = src[s + 2]; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const W = 140, H = 130, sc = R / W, place = c => { c.translate(0, R - H * sc); c.scale(sc, sc); };
+  g.save(); place(g); paintStairs(g, W, H, frame / STAIRS_FRAMES, up); g.restore();
+  const shine = document.createElement('canvas'); shine.width = shine.height = R;
+  const sg = shine.getContext('2d'); place(sg); paintStairsGlow(sg, W, H, frame / STAIRS_FRAMES, up);
+  g.drawImage(shine, 0, 0);
+  const px = g.getImageData(0, 0, R, R).data, sp = sg.getImageData(0, 0, R, R).data;
+  const tex = new Uint8Array(R * R * 3), glow = new Uint8Array(R * R);
+  for (let p = 0; p < R * R; p++) { tex[p * 3] = px[p * 4]; tex[p * 3 + 1] = px[p * 4 + 1]; tex[p * 3 + 2] = px[p * 4 + 2]; glow[p] = sp[p * 4 + 3]; }
+  return (cache[key] = { tex, glow, size: R });
 }
 
 function paintColoredKey(g, w, h, color) {
@@ -1652,17 +2475,210 @@ function paintKey(g, w, h) {
   g.restore();
 }
 
-function paintShrine(g, w, h) {
-  softGlow(g, w / 2, h - 70, 56, 'rgba(192,138,255,.5)');
-  g.fillStyle = '#4e4759'; g.fillRect(w / 2 - 34, h - 22, 68, 18);                // base step
-  g.fillStyle = '#5d5668'; g.fillRect(w / 2 - 24, h - 56, 48, 36);                // altar
-  g.strokeStyle = '#2e2836'; g.lineWidth = 2; g.strokeRect(w / 2 - 24, h - 56, 48, 36);
-  g.fillStyle = '#6c6578'; g.fillRect(w / 2 - 30, h - 62, 60, 8);
-  for (const s of [-1, 1]) { g.fillStyle = '#ffd35a'; g.beginPath(); g.ellipse(w / 2 + s * 22, h - 68, 3, 5, 0, 0, TAU); g.fill(); }   // candles
-  ball(g, w / 2, h - 80, 12, '#c08aff');
-  ball(g, w / 2 - 4, h - 84, 4, '#f0e0ff');
-  g.strokeStyle = 'rgba(220,190,255,.8)'; g.lineWidth = 1.5;
-  for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; g.beginPath(); g.moveTo(w / 2 + Math.cos(a) * 16, h - 80 + Math.sin(a) * 16); g.lineTo(w / 2 + Math.cos(a) * 24, h - 80 + Math.sin(a) * 24); g.stroke(); }
+/* ---- The ancient shrine ----
+ * Two worn steps up to a carved altar, a tall stele behind it with a sigil cut into the stone (its top
+ * broken away, ivy creeping up one side), candles guttering at both ends of the altar, and over it all a
+ * violet crystal floating, bobbing slowly, with runes circling it and light pouring down onto the altar.
+ * Animated in SHRINE_FRAMES; the crystal's light, the runes and the candle flames stay bright in the dark.
+ */
+const SHRINE_FRAMES = 12;
+const SHRINE = { cx: 60, sigilY: 40, crystalY: 40, slabY: 68, altarTop: 76, altarBot: 104 };
+const STONE = { base: '#6a6378', dark: '#3a3446', light: '#a49eb2', joint: 'rgba(20,16,28,.6)' };
+const SHRINE_CANDLES = [[33, 10], [38.5, 14], [43.5, 7], [76.5, 8], [81.5, 13], [87, 9]];   // x, height
+
+/** A face of dressed stone: shaded across, cut into staggered blocks, pitted and flecked. */
+function paintStoneFace(g, x0, y0, x1, y1, rnd, rows, cols, tone = 1) {
+  const grad = g.createLinearGradient(x0, y0, x1, y1);
+  grad.addColorStop(0, shadeHex(STONE.light, tone)); grad.addColorStop(0.45, shadeHex(STONE.base, tone)); grad.addColorStop(1, shadeHex(STONE.dark, tone));
+  g.fillStyle = grad; g.fillRect(x0, y0, x1 - x0, y1 - y0);
+  const rh = (y1 - y0) / rows, cw = (x1 - x0) / cols;
+  for (let r = 0; r < rows; r++) {
+    const y = y0 + r * rh;
+    if (r) { limb(g, x0, y, x1, y, 0.9, STONE.joint); limb(g, x0, y + 0.9, x1, y + 0.9, 0.4, 'rgba(255,255,255,.12)'); }
+    for (let c = 1; c < cols + 1; c++) {
+      const x = x0 + (c - (r % 2 ? 0.5 : 0)) * cw;
+      if (x <= x0 + 1 || x >= x1 - 1) continue;
+      limb(g, x, y, x, y + rh, 0.9, STONE.joint); limb(g, x + 0.9, y + 0.5, x + 0.9, y + rh - 0.5, 0.4, 'rgba(255,255,255,.1)');
+    }
+  }
+  for (let i = 0; i < (x1 - x0) * (y1 - y0) / 40; i++) ball(g, x0 + rnd() * (x1 - x0), y0 + rnd() * (y1 - y0), 0.3 + rnd() * 0.5, rnd() < 0.55 ? 'rgba(0,0,0,.28)' : 'rgba(255,255,255,.12)');
+}
+
+/** A crack wandering across stone from (x, y), with a lit lower lip. */
+function paintCrack(g, x, y, steps, rnd, dir = 1) {
+  const pts = [[x, y]];
+  for (let i = 0; i < steps; i++) { const [px, py] = pts[pts.length - 1]; pts.push([px + (rnd() * 4 - 1) * dir, py + 2 + rnd() * 3]); }
+  for (const [col, off, wd] of [['rgba(255,255,255,.18)', 0.7, 0.6], ['rgba(10,6,16,.75)', 0, 0.8]]) {
+    g.strokeStyle = col; g.lineWidth = wd; g.beginPath();
+    pts.forEach(([px, py], i) => (i ? g.lineTo(px + off, py + off) : g.moveTo(px + off, py + off)));
+    g.stroke();
+  }
+}
+
+/** The sigil cut into the stele: two rings, eight ticks and a triangle within. */
+function sigilPath(g, cx, cy) {
+  g.beginPath(); g.arc(cx, cy, 16, 0, TAU); g.moveTo(cx + 11, cy); g.arc(cx, cy, 11, 0, TAU);
+  for (let i = 0; i < 8; i++) { const a = i * TAU / 8; g.moveTo(cx + Math.cos(a) * 11, cy + Math.sin(a) * 11); g.lineTo(cx + Math.cos(a) * 16, cy + Math.sin(a) * 16); }
+  for (let i = 0; i <= 3; i++) { const a = -Math.PI / 2 + i * TAU / 3, x = cx + Math.cos(a) * 9, y = cy + Math.sin(a) * 9; i ? g.lineTo(x, y) : g.moveTo(x, y); }
+}
+
+const shrineBob = f => Math.sin(f * TAU) * 2.2;
+
+function paintShrine(g, w, h, f) {
+  const S = SHRINE, cx = S.cx, rnd = seededRandom(77);
+  // Shadow where the lowest step meets the floor.
+  const sh = g.createRadialGradient(cx, h - 4, 20, cx, h - 4, 64);
+  sh.addColorStop(0, 'rgba(0,0,0,.55)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+  g.save(); g.translate(cx, h - 4); g.scale(1, 0.14); g.fillStyle = sh; g.beginPath(); g.arc(0, 0, 64, 0, TAU); g.fill(); g.restore();
+
+  // The stele behind the altar: a round-topped slab, its upper right corner broken off.
+  g.save();
+  g.beginPath(); g.moveTo(30, 100); g.lineTo(30, 30); g.quadraticCurveTo(30, 8, 60, 8); g.lineTo(70, 8.6);
+  g.lineTo(74, 13); g.lineTo(78, 11); g.lineTo(83, 17); g.lineTo(86, 16); g.lineTo(90, 23); g.lineTo(90, 100); g.closePath();
+  g.fillStyle = STONE.dark; g.fill(); g.strokeStyle = 'rgba(0,0,0,.65)'; g.lineWidth = 1.3; g.stroke();
+  g.clip();
+  paintStoneFace(g, 30, 8, 90, 100, rnd, 5, 2, 0.88);
+  const round = g.createLinearGradient(30, 0, 90, 0);                                     // worn rounded edges
+  round.addColorStop(0, 'rgba(255,255,255,.12)'); round.addColorStop(0.15, 'rgba(0,0,0,0)'); round.addColorStop(0.85, 'rgba(0,0,0,0)'); round.addColorStop(1, 'rgba(0,0,0,.35)');
+  g.fillStyle = round; g.fillRect(30, 8, 60, 92);
+  g.restore();
+  polygon(g, [[70, 8.6], [74, 13], [78, 11], [83, 17], [86, 16], [90, 23], [88, 24], [84, 19], [79, 14], [75, 16]], shadeHex(STONE.light, 0.8));   // the raw broken face
+  // The sigil, cut deep: a dark groove with a lit lower edge.
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  g.save(); g.translate(0.6, 0.6); sigilPath(g, cx, S.sigilY); g.strokeStyle = 'rgba(255,255,255,.2)'; g.lineWidth = 2; g.stroke(); g.restore();
+  sigilPath(g, cx, S.sigilY); g.strokeStyle = '#1e1828'; g.lineWidth = 2; g.stroke();
+  // Old carved script in rows under the sigil, half worn away.
+  g.fillStyle = 'rgba(20,14,28,.55)';
+  for (let row = 0; row < 3; row++) for (let i = 0; i < 7; i++) {
+    if (rnd() < 0.25) continue;
+    const x = 38 + i * 6.6, y = 62 + row * 5;
+    g.fillRect(x, y, 1, 3); if (rnd() < 0.6) g.fillRect(x - 1.2, y + (rnd() < 0.5 ? 0 : 2), 3.4, 0.9);
+  }
+  paintCrack(g, 46, 12, 6, rnd, 1); paintCrack(g, 80, 50, 5, rnd, -1);
+  // Ivy climbing the stele's left side.
+  g.strokeStyle = '#2a4a22'; g.lineWidth = 1.2;
+  g.beginPath(); g.moveTo(31, 100); g.bezierCurveTo(26, 80, 38, 66, 31, 50); g.bezierCurveTo(27, 40, 35, 32, 34, 22); g.stroke();
+  for (let i = 0; i < 16; i++) {
+    const t = i / 15, y = 100 - t * 78, x = 31 + Math.sin(t * 9) * 4 + (i % 2 ? 3 : -3);
+    g.fillStyle = i % 3 ? '#3e7a32' : '#2e5e26';
+    g.beginPath(); g.ellipse(x, y, 2.6, 1.6, (i % 2 ? 0.6 : -0.6), 0, TAU); g.fill();
+    ball(g, x - 0.6, y - 0.4, 0.5, 'rgba(200,255,170,.35)');
+  }
+
+  // The steps: each a lit top and a shaded front, chipped and mossy.
+  const step = (x0, x1, top, front, bottom, inset) => {
+    polygon(g, [[x0, front], [x1, front], [x1 - inset, top], [x0 + inset, top]], STONE.light, 'rgba(0,0,0,.5)', 0.8);
+    g.save(); g.beginPath(); g.rect(x0, front, x1 - x0, bottom - front); g.clip();
+    paintStoneFace(g, x0, front, x1, bottom, rnd, 1, 5, 0.85); g.restore();
+    g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 1; g.strokeRect(x0, front, x1 - x0, bottom - front);
+    limb(g, x0 + 1, front + 0.4, x1 - 1, front + 0.4, 0.6, 'rgba(255,255,255,.3)');     // the worn front edge
+    for (let i = 0; i < 6; i++) {                                                         // moss in the corners
+      const x = rnd() < 0.5 ? x0 + 2 + rnd() * 10 : x1 - 2 - rnd() * 10;
+      g.fillStyle = `rgba(70,${110 + rnd() * 40},50,.6)`; g.beginPath(); g.ellipse(x, bottom - 1 - rnd() * 2, 2 + rnd() * 2, 1 + rnd(), 0, 0, TAU); g.fill();
+    }
+  };
+  step(8, 112, 112, 118, h, 6);
+  step(18, 102, 101, 106, 112, 5);
+  g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(8, h - 2, 104, 2);                            // contact shadow
+  polygon(g, [[96, 118], [100, 118], [98, 121]], STONE.dark);                              // a chip out of the step
+  // A small skull left as an offering, and a few coins.
+  ball(g, 20, 113.5, 3.2, '#d8d0b8'); ball(g, 19, 112.5, 1.2, '#fff8e8');
+  ball(g, 19, 114, 0.9, '#2a2018'); ball(g, 21.6, 114, 0.9, '#2a2018'); g.fillStyle = '#c8c0a8'; g.fillRect(18.6, 115.6, 3.4, 1.4);
+  for (const [x, y] of [[90, 103.5], [93, 104.5], [27, 104]]) { g.fillStyle = '#e0b040'; g.beginPath(); g.ellipse(x, y, 2, 0.9, 0, 0, TAU); g.fill(); }
+
+  // The altar: a carved block with a sunken panel, under a broader slab.
+  g.save(); g.beginPath(); g.rect(34, S.altarTop, 52, S.altarBot - S.altarTop); g.clip();
+  paintStoneFace(g, 34, S.altarTop, 86, S.altarBot, rnd, 1, 1, 0.95); g.restore();
+  g.strokeStyle = 'rgba(0,0,0,.65)'; g.lineWidth = 1.2; g.strokeRect(34, S.altarTop, 52, S.altarBot - S.altarTop);
+  roundRectPath(g, 39, S.altarTop + 5, 42, S.altarBot - S.altarTop - 10, 2);              // the sunken panel
+  g.fillStyle = 'rgba(0,0,0,.22)'; g.fill(); g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = 0.9; g.stroke();
+  limb(g, 40, S.altarBot - 5.4, 80, S.altarBot - 5.4, 0.6, 'rgba(255,255,255,.2)');
+  for (const x of [48, 60, 72]) runeGlyph(g, x, 90, 'rgba(20,12,30,.85)', 1.3);           // the runes, cut dark (they glow, see below)
+  paintCrack(g, 80, S.altarTop + 2, 4, rnd, -1);
+  // Slab on top: a lit top surface and a moulded front edge.
+  polygon(g, [[28, S.slabY], [92, S.slabY], [88, S.slabY - 5], [32, S.slabY - 5]], lightHex(STONE.light, 0.08), 'rgba(0,0,0,.5)', 0.8);
+  const slab = g.createLinearGradient(0, S.slabY, 0, S.altarTop);
+  slab.addColorStop(0, STONE.light); slab.addColorStop(1, STONE.dark);
+  g.fillStyle = slab; g.fillRect(28, S.slabY, 64, S.altarTop - S.slabY);
+  g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 1; g.strokeRect(28, S.slabY, 64, S.altarTop - S.slabY);
+  limb(g, 29, S.slabY + 3, 91, S.slabY + 3, 0.6, 'rgba(0,0,0,.35)');
+  // Wax pooled on the slab and the candles standing in it, each with a drip or two.
+  for (const cxw of [38, 82]) { g.fillStyle = '#d8ccb0'; g.beginPath(); g.ellipse(cxw, S.slabY - 2.2, 9, 1.8, 0, 0, TAU); g.fill(); }
+  for (const [x, ht] of SHRINE_CANDLES) {
+    const base = S.slabY - 2.2, top = base - ht;
+    const wax = g.createLinearGradient(x - 1.7, 0, x + 1.7, 0);
+    wax.addColorStop(0, '#fff4dc'); wax.addColorStop(0.5, '#e8dcc0'); wax.addColorStop(1, '#a89c80');
+    g.fillStyle = wax; g.fillRect(x - 1.7, top, 3.4, ht);
+    g.strokeStyle = 'rgba(0,0,0,.4)'; g.lineWidth = 0.5; g.strokeRect(x - 1.7, top, 3.4, ht);
+    g.fillStyle = '#f4ead0'; g.beginPath(); g.ellipse(x, top, 1.7, 0.6, 0, 0, TAU); g.fill();
+    limb(g, x + 1.2, top + 0.6, x + 1.4, top + 2.5 + ht * 0.2, 0.9, '#f0e6cc');           // drip
+    limb(g, x, top - 0.2, x, top - 1.6, 0.5, '#1a1410');                                   // wick
+  }
+
+  // The crystal, bobbing above the altar: an elongated gem of facets, lit from the upper left.
+  const cy = S.crystalY + shrineBob(f), t = [cx, cy - 17], r = [cx + 8, cy], b = [cx, cy + 15], l = [cx - 8, cy], m = [cx - 1.5, cy - 1];
+  polygon(g, [t, m, l], '#e0c8ff'); polygon(g, [t, r, m], '#a070e0'); polygon(g, [l, m, b], '#8a50d0'); polygon(g, [m, r, b], '#5a2a9a');
+  polygon(g, [t, r, b, l], 'rgba(0,0,0,0)', 'rgba(40,10,70,.8)', 1);
+  limb(g, t[0], t[1], m[0], m[1], 0.5, 'rgba(255,255,255,.6)'); limb(g, m[0], m[1], b[0], b[1], 0.4, 'rgba(255,255,255,.25)');
+  polygon(g, [[cx - 3, cy - 11], [cx - 1.5, cy - 12], [cx - 4.5, cy - 3]], 'rgba(255,255,255,.75)');   // highlight
+}
+
+/** One rune: a stave with branches, the sort carved on old stones. */
+function runeGlyph(g, x, y, color, width) {
+  g.strokeStyle = color; g.lineWidth = width; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x, y + 5); g.moveTo(x, y - 2); g.lineTo(x + 3, y - 5); g.moveTo(x, y + 1); g.lineTo(x - 3, y - 2); g.moveTo(x, y + 1); g.lineTo(x + 3, y + 4); g.stroke();
+}
+
+/** The shrine's light: the crystal's halo and beam, the circling runes, the lit sigil and altar runes, candle flames, motes. */
+function paintShrineGlow(g, w, h, f) {
+  const S = SHRINE, cx = S.cx, pulse = 0.5 + 0.5 * Math.sin(f * TAU * 2), cy = S.crystalY + shrineBob(f);
+  softGlow(g, cx, cy, 46 + pulse * 6, `rgba(170,110,255,${0.32 + 0.12 * pulse})`);
+  // The sigil on the stele glows along its grooves (not over the crystal, which floats in front of it).
+  g.save();
+  g.beginPath(); g.rect(0, 0, w, h); g.moveTo(cx, cy - 19); g.lineTo(cx + 10, cy); g.lineTo(cx, cy + 17); g.lineTo(cx - 10, cy); g.closePath();
+  g.clip('evenodd');
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  sigilPath(g, cx, S.sigilY); g.strokeStyle = `rgba(190,140,255,${0.35 + 0.25 * pulse})`; g.lineWidth = 3.4; g.stroke();
+  sigilPath(g, cx, S.sigilY); g.strokeStyle = `rgba(235,215,255,${0.6 + 0.35 * pulse})`; g.lineWidth = 1; g.stroke();
+  g.restore();
+  // A beam of light down from the crystal onto the altar.
+  const beam = g.createLinearGradient(0, cy + 12, 0, S.slabY);
+  beam.addColorStop(0, 'rgba(210,170,255,.5)'); beam.addColorStop(1, 'rgba(210,170,255,.08)');
+  g.fillStyle = beam; g.beginPath(); g.moveTo(cx - 3, cy + 12); g.lineTo(cx + 3, cy + 12); g.lineTo(cx + 15, S.slabY - 3); g.lineTo(cx - 15, S.slabY - 3); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(220,190,255,.35)'; g.beginPath(); g.ellipse(cx, S.slabY - 2.5, 15, 2.4, 0, 0, TAU); g.fill();
+  // The crystal's heart, and a sparkle at its tip.
+  softGlow(g, cx - 1, cy - 1, 9, `rgba(255,235,255,${0.55 + 0.3 * pulse})`);
+  const tw = Math.max(0, Math.sin(f * TAU * 3)); if (tw > 0.3) drawStar(g, cx, cy - 17, 4 * tw, `rgba(255,255,255,${tw})`);
+  // Three runes circling the crystal, faint as they pass behind it.
+  for (let i = 0; i < 3; i++) {
+    const a = f * TAU + i * TAU / 3, x = cx + Math.cos(a) * 19, y = cy + Math.sin(a) * 5, front = Math.sin(a) > 0;
+    g.save(); g.globalAlpha = front ? 1 : 0.3;
+    softGlow(g, x, y, 6, 'rgba(200,150,255,.6)');
+    g.translate(x, y); g.scale(0.5, 0.5); runeGlyph(g, 0, 0, '#f4e8ff', 1.6);
+    g.restore();
+  }
+  // The altar's runes light one after another.
+  [48, 60, 72].forEach((x, i) => {
+    const lit = 0.25 + 0.75 * Math.max(0, Math.cos((f - i / 3) * TAU));
+    softGlow(g, x, 90, 9, `rgba(180,120,255,${0.45 * lit})`);
+    runeGlyph(g, x, 90, `rgba(225,200,255,${lit})`, 1);
+  });
+  // Candle flames, each flickering in its own rhythm.
+  SHRINE_CANDLES.forEach(([x, ht], i) => {
+    const top = S.slabY - 2.2 - ht - 1.4, fl = 0.85 + 0.15 * Math.sin(f * TAU * 3 + i * 2.3) + 0.08 * Math.sin(f * TAU * 7 + i);
+    const lean = Math.sin(f * TAU * 2 + i * 1.7) * 0.6;
+    softGlow(g, x, top - 2, 9 * fl, 'rgba(255,180,80,.45)');
+    g.fillStyle = 'rgba(255,170,60,.95)';
+    g.beginPath(); g.moveTo(x - 1.6, top); g.quadraticCurveTo(x - 1.7, top - 3 * fl, x + lean, top - 5.5 * fl); g.quadraticCurveTo(x + 1.7, top - 3 * fl, x + 1.6, top); g.closePath(); g.fill();
+    g.fillStyle = 'rgba(255,245,200,.95)';
+    g.beginPath(); g.ellipse(x + lean * 0.3, top - 1.4 * fl, 0.8, 1.6 * fl, 0, 0, TAU); g.fill();
+  });
+  // Motes of light rising from the altar into the dark.
+  for (let k = 0; k < 8; k++) {
+    const p = (f + k / 8) % 1, x = 36 + k * 7 + Math.sin((p * 2 + k * 0.4) * TAU) * 3, y = S.slabY - 4 - p * 60, a = Math.sin(p * Math.PI);
+    softGlow(g, x, y, 3.5, `rgba(200,150,255,${0.5 * a})`);
+    ball(g, x, y, 0.8, `rgba(245,230,255,${0.95 * a})`);
+  }
 }
 
 function paintMerchant(g, w, h) {
@@ -1726,12 +2742,12 @@ function initRaycaster() {
   Ray.ovz = new Float32Array(Ray.w);
   Ray.sprites = {
     fountain: makeAnimSprite(FOUNTAIN_FRAMES, 95, 130, 115, paintFountain, 4, paintFountainGlow, 1.6),
-    stairs: makeSprite(140, 130, paintStairs, 3),
+    stairs: makeAnimSprite(STAIRS_FRAMES, 110, 140, 130, paintStairs, 3, paintStairsGlow, 1.6),
     exit: makeSprite(70, 150, paintLadder, 4),
     key: makeSprite(80, 60, paintKey, 4),
     lever: makeSprite(60, 64, (g, w, h) => paintLever(g, w, h, false), 4),
     leverPulled: makeSprite(60, 64, (g, w, h) => paintLever(g, w, h, true), 4),
-    shrine: makeSprite(120, 130, paintShrine, 4),
+    shrine: makeAnimSprite(SHRINE_FRAMES, 90, 120, 130, paintShrine, 3, paintShrineGlow, 1.6),
     merchant: makeSprite(200, 150, paintMerchant, 3),
     trap: makeSprite(110, 50, paintTrap, 2),
   };
@@ -1760,14 +2776,18 @@ function renderRaycast(now) {
     let fx = pose.x + rowDist * rd0x, fy = pose.y + rowDist * rd0y;
     const L = torchLight(rowDist) * flicker, lr = L * tr, lg = L * tg, lb = L * tb;
     let fi = y * w * 4, ci = (h - 1 - y) * w * 4;
+    const near = rowDist < NEAR_DETAIL, fT = near && floorTex.hi ? floorTex.hi : floorTex, cT = near && ceilTex.hi ? ceilTex.hi : ceilTex;
+    const fs = fT === floorTex ? 64 : HI_RES, cs = cT === ceilTex ? 64 : HI_RES;
     for (let x = 0; x < w; x++) {
       const t = ((((fy * 64) | 0) & 63) * 64 + (((fx * 64) | 0) & 63)) * 3;
+      const tf = fs === 64 ? t : ((((fy * fs) | 0) & (fs - 1)) * fs + (((fx * fs) | 0) & (fs - 1))) * 3;
+      const tc = cs === 64 ? t : ((((fy * cs) | 0) & (cs - 1)) * cs + (((fx * cs) | 0) & (cs - 1))) * 3;
       if (glowMap) {
         const g = glowMap[t / 3] / 255;
         data[fi] = floorTex[t] * Math.max(lr, g); data[fi + 1] = floorTex[t + 1] * Math.max(lg, g * 0.9); data[fi + 2] = floorTex[t + 2] * Math.max(lb, g * 0.8);
-      } else { data[fi] = floorTex[t] * lr; data[fi + 1] = floorTex[t + 1] * lg; data[fi + 2] = floorTex[t + 2] * lb; }
+      } else { data[fi] = fT[tf] * lr; data[fi + 1] = fT[tf + 1] * lg; data[fi + 2] = fT[tf + 2] * lb; }
       data[fi + 3] = 255;
-      data[ci] = ceilTex[t] * lr; data[ci + 1] = ceilTex[t + 1] * lg; data[ci + 2] = ceilTex[t + 2] * lb; data[ci + 3] = 255;
+      data[ci] = cT[tc] * lr; data[ci + 1] = cT[tc + 1] * lg; data[ci + 2] = cT[tc + 2] * lb; data[ci + 3] = 255;
       fi += 4; ci += 4; fx += stepX; fy += stepY;
     }
   }
@@ -1815,7 +2835,7 @@ function renderRaycast(now) {
       if (cell !== MAP.FLOOR && cell !== MAP.PILLAR) break;           // columns are drawn as sprites
     }
 
-    let perp, tx, tex, shade, glow = null;
+    let perp, tx, tex, shade, glow = null, ts = 64, u = -1;             // ts: the texture's size (finer up close); u: where along the face
     if (doorHit) {
       perp = Math.max(0.0001, doorHit.t);
       tx = clamp((doorHit.u * 64) | 0, 0, 63);
@@ -1828,34 +2848,42 @@ function renderRaycast(now) {
       wallX -= Math.floor(wallX);
       tx = (wallX * 64) | 0;
       if ((side === 0 && rdx > 0) || (side === 1 && rdy < 0)) tx = 63 - tx;
+      u = (side === 0 && rdx > 0) || (side === 1 && rdy < 0) ? 1 - wallX : wallX;
       // the side walls of a doorway show the groove the door slides in
       const jamb = cameFrom && ((cameFrom.axis === 'x' && side === 1) || (cameFrom.axis === 'y' && side === 0));
       tex = jamb ? textures.jamb : cell === MAP.LOCKED ? lockTexture(textures, mx, my) : textures[cell] || textures[MAP.WALL];
       shade = side ? 0.72 : 1;
       // the face the ray struck: 0 north, 1 east, 2 south, 3 west
       const decor = !jamb && mx >= 0 && my >= 0 && mx < n && my < n && decorMap.get((my * n + mx) * 4 + (side === 0 ? (stepX > 0 ? 3 : 1) : (stepY > 0 ? 0 : 2)));
-      if (decor) {
+      if (isStairsTile(cell) && !jamb) {
+        const d = stairsFace(textures, cell === MAP.STAIRS_UP, Math.floor(now / 110) % STAIRS_FRAMES);
+        tex = d.tex; glow = d.glow; ts = d.size;
+        tx = Math.min(ts - 1, (u * ts) | 0);
+      } else if (decor) {
         const frames = WALL_DECOR[decor.id].frames || 1;
         const d = decoratedTexture(textures, cell, decor, (torchTick + decor.phase) % frames, true);
-        tex = d.tex; glow = d.glow;
+        tex = d.tex; glow = d.glow; ts = d.size;
+        tx = (wallX * ts) | 0;
+        if ((side === 0 && rdx > 0) || (side === 1 && rdy < 0)) tx = ts - 1 - tx;
       }
     }
     zbuf[x] = perp;
 
     const lineH = h / perp, top = half - lineH / 2;
-    const step = 64 / lineH;
+    if (ts === 64 && u >= 0 && tex.hi && lineH > NEAR_WALL_PX) { tex = tex.hi; ts = HI_RES; tx = Math.min(ts - 1, (u * ts) | 0); }
+    const step = ts / lineH, tm = ts - 1;
     const y0 = Math.max(0, Math.floor(top)), y1 = Math.min(h, Math.ceil(top + lineH));
     let texPos = (y0 - top) * step;
     const L = torchLight(perp) * flicker * shade, lr = L * tr, lg = L * tg, lb = L * tb;
     if (glow) {
       // a lit torch, candle or rune shines by its own light, so it shows from far down a dark corridor
       for (let y = y0; y < y1; y++) {
-        const p = (((texPos | 0) & 63) * 64) + tx, t = p * 3, i = (y * w + x) * 4, gv = glow[p] * flicker / 255;
+        const p = (((texPos | 0) & tm) * ts) + tx, t = p * 3, i = (y * w + x) * 4, gv = glow[p] * flicker / 255;
         data[i] = tex[t] * Math.max(lr, gv); data[i + 1] = tex[t + 1] * Math.max(lg, gv * 0.92); data[i + 2] = tex[t + 2] * Math.max(lb, gv * 0.85); data[i + 3] = 255;
         texPos += step;
       }
     } else for (let y = y0; y < y1; y++) {
-      const t = ((((texPos | 0) & 63) * 64) + tx) * 3, i = (y * w + x) * 4;
+      const t = ((((texPos | 0) & tm) * ts) + tx) * 3, i = (y * w + x) * 4;
       data[i] = tex[t] * lr; data[i + 1] = tex[t + 1] * lg; data[i + 2] = tex[t + 2] * lb; data[i + 3] = 255;
       texPos += step;
     }
@@ -1865,14 +2893,15 @@ function renderRaycast(now) {
     if (panels.length > 1) panels.sort((a, b) => b.t - a.t);
     for (const p of panels) {
       if (p.t >= perp) continue;
-      const pt = p.tex, lift = p.lift;
-      const pH = h / p.t, pTop = half - pH / 2, px = clamp((p.frac * 64) | 0, 0, 63);
+      const lift = p.lift, pH = h / p.t, pTop = half - pH / 2;
+      const pt = pH > NEAR_WALL_PX && p.tex.hi ? p.tex.hi : p.tex, ps = pt.size || 64, pm = ps - 1;   // the fine panel up close
+      const px = clamp((p.frac * ps) | 0, 0, pm);
       const visible = pH * (1 - lift);                                 // the part still below the ceiling
       const py0 = Math.max(0, Math.floor(pTop)), py1 = Math.min(h, Math.ceil(pTop + visible));
       const PL = torchLight(p.t) * flicker * p.shade;
       for (let y = py0; y < py1; y++) {
         const v = (y - pTop) / pH + lift;                              // lifting slides a gate's bars upward
-        const t = (((((v * 64) | 0) & 63) * 64) + px) * 3;
+        const t = (((((v * ps) | 0) & pm) * ps) + px) * 3;
         if (isClear(pt, t)) continue;
         const i = (y * w + x) * 4;
         over[i] = pt[t] * PL * tr; over[i + 1] = pt[t + 1] * PL * tg; over[i + 2] = pt[t + 2] * PL * tb; over[i + 3] = 255;
@@ -1890,7 +2919,7 @@ function drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now, anyOverl
   const invDet = 1 / (planeX * dirY - dirX * planeY);
   const visible = [];
   for (const entity of [...dungeon.entities, ...dungeon.pillars.filter(p => p.kind === 'pillar')]) {
-    if (entity.hidden) continue;
+    if (entity.hidden || entity.landing) continue;                  // stairs blocks are drawn as walls
     const cx = entity.rx + 0.5 - pose.x, cy = entity.ry + 0.5 - pose.y;
     if (cx * cx + cy * cy > 200) continue;
     const sprite = spriteFrame(spriteFor(entity), now, entity);
@@ -1910,7 +2939,7 @@ function drawRaySprites(pose, dirX, dirY, planeX, planeY, flicker, now, anyOverl
     if (sx * sx + sy * sy > 200) continue;
     const depth = invDet * (-planeY * sx + planeX * sy);
     if (depth < 0.2) continue;
-    visible.push({ entity: t, sprite: torchArt[(torchTick + t.phase) % 3], depth, across: invDet * (dirY * sx - dirX * sy) });
+    visible.push({ entity: t, sprite: torchArt[(torchTick + t.phase) % TORCH_FRAMES], depth, across: invDet * (dirY * sx - dirX * sy) });
   }
   visible.sort((a, b) => b.depth - a.depth);                        // far to near (stable: stairs before boss)
 

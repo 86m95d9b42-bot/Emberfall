@@ -832,7 +832,7 @@ const Auto = {
     const health = simPartyHealth(), potions = party.items.potion + party.items.greater;
     const ents = this.known().filter(e => !this.skip.has(e));
     const fountain = ents.find(e => e.kind === 'fountain');
-    const exit = dungeon.entities.find(e => e.kind === 'exit');     // the ladder at the start: home on depth 1, up a floor deeper
+    const exit = dungeon.entities.find(e => e.kind === 'exit');     // the stairs up at the start: home on depth 1, up a floor deeper
     const canLeave = !!exit || party.items.recall > 0;
     if (this.leaving && exit) return { stages: [{ list: [exit], why: 'Heading home to rest' }] };
     const stages = [];
@@ -855,7 +855,7 @@ const Auto = {
   describe(e) {
     if (e.kind === 'enemies') return e.boss ? 'the boss' : `a fight with ${groupName(e)}`;
     return { chest: 'a chest', key: 'a key', shrine: 'a shrine', merchant: 'the merchant', frontier: 'the unexplored dark', wall: 'a wall to push on',
-      lever: 'a lever', fountain: 'the fountain', stairs: 'the stairs', exit: 'the ladder home' }[e.kind] || e.kind;
+      lever: 'a lever', fountain: 'the fountain', stairs: 'the stairs down', exit: 'the stairs up' }[e.kind] || e.kind;
   },
 
   goHome(why) {
@@ -863,8 +863,8 @@ const Auto = {
     this.leaving = true;
     if (onLadder()) { leaveDungeon(); return true; }
     if (party.items.recall > 0) { leaveDungeon(); return true; }
-    if (!dungeon.entities.some(e => e.kind === 'exit')) this.leaving = false;   // no ladder (should not happen): press on
-    return false;                                           // no scroll: walk back to the ladder
+    if (!dungeon.entities.some(e => e.kind === 'exit')) this.leaving = false;   // no way up (should not happen): press on
+    return false;                                           // no scroll: walk back to the stairs up
   },
 
   async exploreTick() {
@@ -906,7 +906,7 @@ const Auto = {
     if (targetKey !== this.target) { this.target = targetKey; this.tries = 0; }
     this.status = plan.leave || stage.why || `Heading for ${this.describe(target)}`;
 
-    if (target.kind === 'exit' && explorer.x === target.x && explorer.y === target.y) { leaveDungeon(); return; }
+    if (target.kind === 'exit' && onLadder()) { leaveDungeon(); return; }   // at the foot of the stairs up (or on an old floor's ladder)
     const next = first.get(cellKey(target));
     if (!next) return;
     const spot = `${explorer.x},${explorer.y},${explorer.dir}`;

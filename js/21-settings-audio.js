@@ -967,20 +967,48 @@ function battleStep(step, t, m, boss) {
 /* ---- Dungeon Generator test bench: see a floor's whole map, its lock-and-key order, and run the
    accessibility check on hundreds of floors at once ---- */
 
+/** The map size whose floors are `n` squares across ('small' when unknown). */
+const sizeKeyFor = n => MAP_SIZE_ORDER.find(k => MAP_SIZES[k].size === n) || 'small';
+
+/**
+ * Run `fn` with the dungeon set to a map size, then put back the size the game is using. The test bench
+ * makes and draws floors of any size this way without touching the game being played.
+ */
+function withMapSize(key, fn) {
+  const keep = { size: DUNGEON.size, minRooms: DUNGEON.minRooms, maxRooms: DUNGEON.maxRooms };
+  applyMapSize(key);
+  try { return fn(); } finally { Object.assign(DUNGEON, keep); }
+}
+
 const DungeonLab = {
-  open: false, depth: 1, floor: null, report: null, running: false,
-  show() { this.open = true; settingsOpen = false; this.newFloor(); },
-  close() { this.open = false; this.running = false; },
-  newFloor() { this.floor = generateFloor(this.depth); },
+  open: false, depth: 1, floor: null, report: null, running: false, source: 'new', views: null, sizeKey: 'small',
+  show() {
+    this.open = true; settingsOpen = false; this.sizeKey = sizeKeyFor(DUNGEON.size);
+    this.source = this.gameFloors() ? 'game' : 'new'; this.depth = dungeon && this.source === 'game' ? dungeon.depth : 1; this.newFloor();
+  },
+  setSize(key) { this.sizeKey = key; this.source = 'new'; this.report = null; this.newFloor(); },
+  close() { this.open = false; this.running = false; this.views = null; },
+  /** The floors of the game being played, when floors are kept (made when the game started). */
+  gameFloors() { return party && party.floors && Object.keys(party.floors).length ? party.floors : null; },
+  newFloor() {
+    const kept = this.source === 'game' && this.gameFloors();
+    const mine = (kept && kept[this.depth]) || (this.source === 'game' && dungeon && dungeon.depth === this.depth ? dungeon : null);
+    const key = mine ? sizeKeyFor(mine.grid.length) : this.sizeKey;
+    this.floor = mine || withMapSize(key, () => generateFloor(this.depth));
+    if (!this.floor.check) this.floor.check = withMapSize(key, () => verifyFloor(this.floor));
+    this.views = null;
+  },
+  setDepth(d) { this.depth = clamp(d, 1, FINAL_DEPTH); this.newFloor(); },
   /** Generate and check many floors in small batches so the screen stays responsive. */
   runBatch(total = 300) {
     if (this.running) return;
     this.running = true;
-    const r = this.report = { done: 0, total, passed: 0, rejected: 0, keys: 0, gates: 0, doors: 0, pillars: 0, deadEnds: 0, fill: 0, problems: [] };
+    const sizeKey = this.sizeKey;
+    const r = this.report = { sizeKey, done: 0, total, passed: 0, rejected: 0, keys: 0, gates: 0, doors: 0, pillars: 0, deadEnds: 0, fill: 0, stairsRoom: 0, stairsHall: 0, problems: [] };
     const step = () => {
       if (!this.open || !this.running) return;
-      for (let i = 0; i < 10 && r.done < total; i++) {
-        const depth = 1 + (r.done % 10), f = generateFloor(depth), check = verifyFloor(f);
+      withMapSize(sizeKey, () => { for (let i = 0; i < 10 && r.done < total; i++) {
+        const depth = 1 + (r.done % FINAL_DEPTH), f = generateFloor(depth), check = verifyFloor(f);
         r.done++;
         if (check.ok) r.passed++; else if (r.problems.length < 3) r.problems.push(`depth ${depth}: ${check.problems[0]}`);
         r.rejected += f.attempts - 1;
@@ -988,111 +1016,173 @@ const DungeonLab = {
         r.gates += f.entities.filter(e => e.kind === 'lever').length;
         r.doors += f.doors.size; r.pillars += f.pillars.length; r.deadEnds += deadEndsOf(f).length;
         r.fill += check.floorCells / ((DUNGEON.size - 2) * (DUNGEON.size - 2));
-      }
+        for (const e of f.entities) if (e.landing) r[roomAt(f, e.landing.x, e.landing.y) ? 'stairsRoom' : 'stairsHall']++;
+      } });
       if (r.done < total) setTimeout(step, 0); else this.running = false;
     };
     step();
   },
 };
 
-/** Draw a whole floor as a map (used by the test bench). */
-function drawFloorMap(floor, ox, oy, s) {
-  const n = DUNGEON.size;
-  ctx.fillStyle = '#0b0910'; ctx.fillRect(ox - 3, oy - 3, n * s + 6, n * s + 6);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const t = floor.grid[y][x], door = floor.doors.get(y * n + x);
-    ctx.fillStyle = t === MAP.FLOOR ? (roomAt(floor, x, y) ? '#544b66' : '#463f55')
-      : t === MAP.DOOR ? '#9a6a3a' : t === MAP.LOCKED ? KEY_COLORS[door ? door.color : 'gold'].color : t === MAP.GATE ? '#9aa4b8'
-      : t === MAP.SECRET ? '#6a4aa8' : '#1c1824';
-    ctx.fillRect(ox + x * s, oy + y * s, s, s);
-    if (t === MAP.PILLAR) { ctx.fillStyle = '#463f55'; ctx.fillRect(ox + x * s, oy + y * s, s, s); ctx.fillStyle = '#b8b0c8'; ctx.beginPath(); ctx.arc(ox + x * s + s / 2, oy + y * s + s / 2, s * 0.32, 0, TAU); ctx.fill(); }
-    if (t === MAP.GATE) { ctx.fillStyle = '#2a2434'; for (let i = 1; i < 4; i++) ctx.fillRect(ox + x * s + i * s / 4 - 0.5, oy + y * s, 1, s); }
+/** Run `fn` as if `floor` were the floor being explored (the map and the 3D view read the current one). */
+function withFloor(floor, fn, at = null) {
+  const keep = { dungeon, explorer };
+  dungeon = floor;
+  if (at) explorer = { x: at.x, y: at.y, dir: at.dir, angle: at.dir * Math.PI / 2, anim: null, queued: null, transition: null, message: null, bump: 0 };
+  try { return fn(); } finally { dungeon = keep.dungeon; explorer = keep.explorer; }
+}
+
+/** The view a player gets of a floor from a cell, facing `dir`, as a still picture. */
+function labView(floor, at) {
+  return withFloor(floor, () => {
+    renderRaycast(performance.now());
+    const shot = document.createElement('canvas'); shot.width = Ray.w; shot.height = Ray.h;
+    shot.getContext('2d').drawImage(Ray.canvas, 0, 0);
+    return shot;
+  }, at);
+}
+
+/** Where to stand to see the stairs: a few steps back from the landing, facing them. */
+function stairsLookout(floor, e) {
+  const [dx, dy] = STEP[e.dir];
+  let x = e.landing.x, y = e.landing.y;
+  for (let k = 0; k < 2; k++) { const nx = x + dx, ny = y + dy; if (inMap(nx, ny) && floor.grid[ny][nx] === MAP.FLOOR) { x = nx; y = ny; } else break; }
+  return { x, y, dir: (e.dir + 2) % 4 };
+}
+
+/** The two pictures beside the map: the way the party first sees the floor, and the stairs down (or the throne room). */
+function labViews(f) {
+  const lab = DungeonLab;
+  if (lab.views && lab.views.floor === f) return lab.views.list;
+  const exit = f.entities.find(e => e.kind === 'exit'), down = f.entities.find(e => e.kind === 'stairs'), boss = f.entities.find(e => e.boss);
+  const open = at => Math.max(0, STEP.findIndex(([dx, dy]) => inMap(at.x + dx, at.y + dy) && f.grid[at.y + dy][at.x + dx] === MAP.FLOOR));
+  const list = [];
+  list.push({ label: 'Arriving', img: labView(f, { x: f.start.x, y: f.start.y, dir: exit && exit.landing ? exit.dir : open(f.start) }) });
+  if (exit && exit.landing) list.push({ label: 'Stairs up', img: labView(f, stairsLookout(f, exit)) });
+  if (down && down.landing) list.push({ label: 'Stairs down', img: labView(f, stairsLookout(f, down)) });
+  else if (boss) {                                                       // the bottom floor: look at the Ember King from across his room
+    const free = (x, y) => inMap(x, y) && f.grid[y][x] === MAP.FLOOR;
+    const d = [0, 1, 2, 3].find(k => free(boss.x + STEP[k][0], boss.y + STEP[k][1]) && free(boss.x + STEP[k][0] * 2, boss.y + STEP[k][1] * 2));
+    const at = d === undefined ? { x: boss.x, y: boss.y, dir: open(boss) } : { x: boss.x + STEP[d][0] * 2, y: boss.y + STEP[d][1] * 2, dir: (d + 2) % 4 };
+    list.push({ label: 'Throne room', img: labView(f, at) });
   }
-  const colors = { enemies: '#ff5a4a', chest: '#ffd35a', fountain: '#5ac8ff', stairs: '#ffffff', shrine: '#c08aff', merchant: '#5affd0', trap: '#ff3ad0', lever: '#ffb44a' };
-  for (const e of floor.entities) {
-    const cx = ox + e.x * s + s / 2, cy = oy + e.y * s + s / 2;
-    if (e.kind === 'key') {
-      ctx.fillStyle = KEY_COLORS[e.color].color;
-      ctx.beginPath(); ctx.moveTo(cx, cy - s * 0.45); ctx.lineTo(cx + s * 0.45, cy); ctx.lineTo(cx, cy + s * 0.45); ctx.lineTo(cx - s * 0.45, cy); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
-      continue;
-    }
-    if (e.kind === 'lever') { ctx.fillStyle = colors.lever; ctx.fillRect(cx - 1.5, cy - s * 0.4, 3, s * 0.8); ctx.beginPath(); ctx.arc(cx, cy - s * 0.4, s * 0.2, 0, TAU); ctx.fill(); continue; }
-    ctx.fillStyle = e.boss ? '#ff9a3c' : colors[e.kind] || '#fff';
-    const r = e.boss ? s * 0.48 : e.kind === 'trap' ? s * 0.18 : s * 0.3;
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill();
-  }
-  // the entrance
-  ctx.strokeStyle = '#7dff9a'; ctx.lineWidth = 2; ctx.strokeRect(ox + floor.start.x * s + 1, oy + floor.start.y * s + 1, s - 2, s - 2);
-  // the order the locks get opened in: the same number on the key or lever and on its door
-  floor.lockOrder.forEach((step, i) => {
-    for (const c of [step.item, step.door]) {
-      const cx = ox + c.x * s + s / 2, cy = oy + c.y * s - 2;
-      ctx.fillStyle = 'rgba(0,0,0,.75)'; ctx.fillRect(cx - 6, cy - 9, 12, 11);
-      drawText(String(i + 1), cx, cy, { size: 9, color: '#fff', align: 'center', weight: 800 });
-    }
-  });
+  lab.views = { floor: f, list };
+  return list;
 }
 
 function drawDungeonLab() {
-  const box = { x: 20, y: 14, w: 960, h: 612 };
-  ctx.fillStyle = 'rgba(5,3,10,.75)'; ctx.fillRect(0, 0, CONFIG.width, CONFIG.height);
+  withMapSize(sizeKeyFor(DungeonLab.floor.grid.length), drawDungeonLabNow);   // the floor shown may be another size than the game's
+}
+
+function drawDungeonLabNow() {
+  const lab = DungeonLab, mapSize = Math.floor(500 / DUNGEON.size) * DUNGEON.size;
+  const panelH = Math.max(500, mapSize), box = { x: 20, y: Math.round((CONFIG.height - panelH - 44) / 2), w: 960, h: panelH + 44 };   // the side sheet needs 500px whatever the map's size
+  ctx.fillStyle = 'rgba(5,3,10,.8)'; ctx.fillRect(0, 0, CONFIG.width, CONFIG.height);
   UI.area({ x: 0, y: 0, w: CONFIG.width, h: CONFIG.height }, { onClick: () => {}, sound: false });
-  roundRectPath(ctx, box.x, box.y, box.w, box.h, 14);
-  ctx.fillStyle = 'rgba(20,16,32,.98)'; ctx.fill(); ctx.strokeStyle = '#6a5a8c'; ctx.lineWidth = 2; ctx.stroke();
+  roundRectPath(ctx, box.x, box.y, box.w, box.h, 10);                    // the same dark wooden board as the full map
+  const wood = ctx.createLinearGradient(0, box.y, 0, box.y + box.h);
+  wood.addColorStop(0, '#4a2f18'); wood.addColorStop(1, '#2e1c0e');
+  ctx.fillStyle = wood; ctx.fill(); ctx.strokeStyle = '#8a6038'; ctx.lineWidth = 2; ctx.stroke();
   UI.area(box, { onClick: () => {}, sound: false });
-  drawText('Dungeon Generator Test', box.x + 20, box.y + 34, { size: 22, color: COLOR.title, weight: 800 });
-  UI.button({ x: box.x + box.w - 96, y: box.y + 12, w: 80, h: 30 }, 'Close', { size: 13, onClick: () => DungeonLab.close() });
 
-  const f = DungeonLab.floor, s = 17, mx = box.x + 20, my = box.y + 52;
-  drawFloorMap(f, mx, my, s);
+  // The whole floor on parchment, drawn just like the map in the game, but with nothing hidden.
+  const f = lab.floor, n = DUNGEON.size, s = Math.floor(500 / n), size = n * s, mx = box.x + 22, my = box.y + 22 + Math.floor((panelH - size) / 2);
+  const sheet = { x: mx, y: my, w: size, h: size }, now = performance.now();
+  drawParchmentFrame(sheet, 6);
+  ctx.save(); ctx.beginPath(); ctx.rect(sheet.x, sheet.y, sheet.w, sheet.h); ctx.clip();
+  const here = f === dungeon && screen === 'explore';
+  withFloor(f, () => drawPartyMap(mx, my, s, 0, 0, n - 1, n - 1, now, sheet, { all: true, party: here }));
+  const vignette = ctx.createRadialGradient(mx + size / 2, my + size / 2, size * 0.35, mx + size / 2, my + size / 2, size * 0.72);
+  vignette.addColorStop(0, 'rgba(60,36,14,0)'); vignette.addColorStop(1, 'rgba(60,36,14,.35)');
+  ctx.fillStyle = vignette; ctx.fillRect(mx, my, size, size);
+  // the order the locks get opened in: the same number on the key or lever and on its door
+  f.lockOrder.forEach((step, i) => {
+    for (const c of [step.item, step.door]) {
+      const cx = mx + c.x * s + s / 2, cy = my + c.y * s - 1;
+      ctx.fillStyle = 'rgba(58,38,20,.9)'; ctx.fillRect(cx - 6, cy - 9, 12, 11);
+      drawText(String(i + 1), cx, cy, { size: 9, color: '#f4e4c0', align: 'center', weight: 800 });
+    }
+  });
+  ctx.restore();
 
-  const px = mx + DUNGEON.size * s + 24, pw = box.x + box.w - px - 20;
-  let y = box.y + 70;
-  drawText(`Depth ${f.depth} · ${themeById(f.theme).name}`, px, y, { size: 15, color: '#fff', weight: 800 });
-  UI.button({ x: px + pw - 140, y: y - 20, w: 30, h: 28 }, '−', { size: 14, onClick: () => { DungeonLab.depth = Math.max(1, DungeonLab.depth - 1); DungeonLab.newFloor(); } });
-  UI.button({ x: px + pw - 104, y: y - 20, w: 30, h: 28 }, '+', { size: 14, onClick: () => { DungeonLab.depth = Math.min(20, DungeonLab.depth + 1); DungeonLab.newFloor(); } });
-  UI.button({ x: px + pw - 68, y: y - 20, w: 68, h: 28 }, 'New', { size: 12, kind: 'primary', onClick: () => DungeonLab.newFloor() });
-  y += 26;
+  // The side sheet: what floor this is, how it checks out, and what it looks like to play.
+  const key = { x: mx + size + 26, y: box.y + 22, w: box.x + box.w - (mx + size + 26) - 22, h: panelH };
+  drawParchmentFrame(key, 6);
+  ctx.save(); ctx.translate(key.x, key.y); ctx.fillStyle = mapPatterns().parchment; ctx.fillRect(0, 0, key.w, key.h); ctx.restore();
+  ctx.strokeStyle = PARCH.inkSoft; ctx.lineWidth = 1; ctx.strokeRect(key.x + 6.5, key.y + 6.5, key.w - 13, key.h - 13);
+  const px = key.x + 16, pw = key.w - 32;
+  let y = key.y + 32;
+  drawSerif(`Depth ${f.depth}`, px, y, { size: 22, color: PARCH.title });
+  UI.button({ x: key.x + key.w - 78, y: key.y + 12, w: 62, h: 26 }, 'Close', { size: 12, onClick: () => lab.close() });
+  const fromGame = lab.source === 'game' && f !== null && !!((lab.gameFloors() && lab.gameFloors()[f.depth] === f) || f === dungeon);
+  drawSerif(`${themeById(f.theme).name} · ${wallStyleFor(f.depth)} walls · ${fromGame ? 'from this game' : lab.source === 'game' ? 'not made yet in this game' : 'a new floor'}`,
+    px, y + 18, { size: 12, color: PARCH.inkSoft, weight: 400 });
+  y += 30;
+  // depth, and the map size new floors are made at (the floor's own size is lit)
+  const game = lab.gameFloors() || (dungeon ? true : null), shown = sizeKeyFor(n);
+  const dw = 30, sw = (pw - dw * 2 - 16) / 3;
+  UI.button({ x: px, y, w: dw, h: 26 }, '−', { size: 14, enabled: f.depth > 1, onClick: () => lab.setDepth(lab.depth - 1) });
+  UI.button({ x: px + dw + 4, y, w: dw, h: 26 }, '+', { size: 14, enabled: f.depth < FINAL_DEPTH, onClick: () => lab.setDepth(lab.depth + 1) });
+  MAP_SIZE_ORDER.forEach((k, i) => UI.button({ x: px + dw * 2 + 16 + i * (sw + 0), y, w: sw - 4, h: 26 }, `${MAP_SIZES[k].label} ${MAP_SIZES[k].size}`,
+    { size: 11, kind: shown === k ? 'primary' : undefined, onClick: () => lab.setSize(k) }));
+  y += 32;
+  const hw = (pw - 4) / 2;
+  UI.button({ x: px, y, w: hw, h: 26 }, 'New floor', { size: 12, kind: lab.source === 'new' ? 'primary' : undefined, onClick: () => { lab.source = 'new'; lab.newFloor(); } });
+  UI.button({ x: px + hw + 4, y, w: hw, h: 26 }, 'This game', { size: 12, kind: lab.source === 'game' ? 'primary' : undefined, enabled: !!game,
+    onClick: () => { lab.source = 'game'; lab.newFloor(); } });
+  y += 44;
   const c = f.check;
-  drawText(c.ok ? '✔ Every key, lever, door and room can be reached' : '✘ ' + c.problems[0], px, y, { size: 12, color: c.ok ? '#7dff9a' : '#ff8a8a', weight: 700 });
-  y += 18;
+  drawText(c.ok ? '✔ Every key, lever, door and room can be reached' : '✘ ' + c.problems[0], px, y, { size: 12, color: c.ok ? '#2f7a3a' : '#a02a20', weight: 700 });
+  y += 17;
   const count = k => f.entities.filter(e => e.kind === k).length;
+  const where = e => !e ? 'none' : !e.landing ? 'old ladder' : roomAt(f, e.landing.x, e.landing.y) ? 'in a room' : 'end of a hallway';
   const lines = [
     `Doors ${f.doors.size}: ${[...f.doors.values()].filter(d => d.kind === 'wood').length} wooden, ${count('key')} locked, ${count('lever')} gates`,
-    `Pillars ${f.pillars.length} · dead ends ${deadEndsOf(f).length} · floor fill ${Math.round(100 * c.floorCells / ((DUNGEON.size - 2) ** 2))}%`,
-    `Check: ${c.rounds} rounds of exploring; ${f.attempts - 1} layout${f.attempts === 2 ? '' : 's'} rejected first`,
+    `Stairs up ${where(f.entities.find(e => e.kind === 'exit'))} · down ${isFinalDepth(f.depth) ? 'none (bottom)' : where(f.entities.find(e => e.kind === 'stairs'))}`,
+    `Pillars ${f.pillars.length} · dead ends ${deadEndsOf(f).length} · fill ${Math.round(100 * c.floorCells / ((n - 2) ** 2))}% · ${count('enemies')} groups`,
   ];
-  for (const line of lines) { drawText(line, px, y, { size: 12, color: COLOR.text, weight: 500 }); y += 17; }
-  y += 6;
-  drawText('Unlock order (numbers on the map):', px, y, { size: 12, color: COLOR.muted, weight: 700 }); y += 16;
-  f.lockOrder.slice(0, 8).forEach((step, i) => {
-    const what = step.kind === 'gate' ? `lever ${step.gate} → gate` : `${KEY_COLORS[step.color].name} key → door`;
-    drawText(`${i + 1}. ${what}`, px + 8, y, { size: 12, color: step.kind === 'gate' ? '#ffb44a' : KEY_COLORS[step.color].color, weight: 600 }); y += 15;
-  });
+  for (const line of lines) { drawText(line, px, y, { size: 11, color: PARCH.text, weight: 600 }); y += 15; }
+  if (f.lockOrder.length) {
+    const parts = f.lockOrder.map((st, i) => `${i + 1}. ${st.kind === 'gate' ? 'lever' : KEY_COLORS[st.color].name.toLowerCase() + ' key'}`);
+    const half = parts.length > 4 ? Math.ceil(parts.length / 2) : parts.length;
+    drawText(`Unlock order: ${parts.slice(0, half).join('  ')}`, px, y, { size: 11, color: PARCH.inkSoft, weight: 600 }); y += 14;
+    if (half < parts.length) { drawText(parts.slice(half).join('  '), px + 74, y, { size: 11, color: PARCH.inkSoft, weight: 600 }); y += 14; }
+    y += 1;
+  }
 
-  // legend
-  y = Math.max(y + 8, box.y + 330);
-  const legend = [['#9a6a3a', 'Wooden door'], ['#d08a4a', 'Locked door / key'], ['#9aa4b8', 'Iron gate'], ['#ffb44a', 'Lever'], ['#b8b0c8', 'Pillar'], ['#6a4aa8', 'Secret wall'],
-    ['#ffffff', 'Stairs'], ['#ff9a3c', 'Boss'], ['#ff5a4a', 'Monsters'], ['#ffd35a', 'Chest'], ['#c08aff', 'Shrine'], ['#5affd0', 'Merchant']];
-  legend.forEach(([col, name], i) => {
-    const lx = px + (i % 2) * (pw / 2), ly = y + Math.floor(i / 2) * 17;
-    ctx.fillStyle = col; ctx.fillRect(lx, ly - 9, 10, 10);
-    drawText(name, lx + 16, ly, { size: 11, color: COLOR.muted, weight: 500 });
+  // What it looks like to play: the 3D view at the important places.
+  y += 4;
+  const views = labViews(f), vw = (pw - 6 * (views.length - 1)) / views.length, vh = vw * Ray.h / Ray.w;
+  views.forEach((v, i) => {
+    const vx = px + i * (vw + 6);
+    ctx.fillStyle = '#1e1208'; ctx.fillRect(vx - 2, y - 2, vw + 4, vh + 4);
+    ctx.drawImage(v.img, vx, y, vw, vh);
+    drawText(v.label, vx + vw / 2, y + vh + 13, { size: 10, color: PARCH.text, weight: 700, align: 'center' });
   });
-  y += Math.ceil(legend.length / 2) * 17 + 14;
+  y += vh + 24;
 
-  // bulk test
-  const r = DungeonLab.report;
-  UI.button({ x: px, y, w: pw, h: 32 }, DungeonLab.running ? `Checking… ${r.done}/${r.total}` : 'Check 300 floors (depths 1–10)', { size: 13, kind: 'primary', enabled: !DungeonLab.running, onClick: () => DungeonLab.runBatch(300) });
-  y += 50;
+  // The key: the same symbols as the map in the game.
+  const legend = [['exit', 'Stairs up'], ['stairs', 'Stairs down'], ['boss', 'Boss'], ['enemies', 'Monsters'], ['key', 'Key'], ['lever', 'Lever'],
+    ['chest', 'Chest'], ['fountain', 'Fountain'], ['shrine', 'Shrine'], ['merchant', 'Merchant'], ['trap', 'Trap'], ['secret', 'Secret wall']];
+  const cols = 4, cw = pw / cols;
+  legend.forEach(([kind, name], i) => {
+    const lx = px + (i % cols) * cw, ly = y + Math.floor(i / cols) * 17;
+    if (kind === 'secret') { ctx.fillStyle = 'rgba(122,63,176,.85)'; ctx.fillRect(lx + 2, ly - 10, 10, 10); ctx.strokeStyle = PARCH.ink; ctx.lineWidth = 1; ctx.strokeRect(lx + 2, ly - 10, 10, 10); }
+    else drawMapIcon(kind, lx + 7, ly - 5, 13, { angle: 0, color: 'bronze' });
+    drawText(name, lx + 18, ly, { size: 10, color: PARCH.text, weight: 600 });
+  });
+  y += Math.ceil(legend.length / cols) * 17 + 6;
+
+  // The bulk test: many new floors through the same check the game runs on every floor.
+  const r = lab.report;
+  UI.button({ x: px, y, w: pw, h: 28 }, lab.running ? `Checking… ${r.done}/${r.total}` : `Check 300 new ${MAP_SIZES[lab.sizeKey].label.toLowerCase()} floors (depths 1–${FINAL_DEPTH})`, { size: 12, kind: 'primary', enabled: !lab.running, onClick: () => lab.runBatch(300) });
+  y += 44;
   if (r) {
-    const n = Math.max(1, r.done);
-    drawText(`${r.passed}/${r.done} floors fully accessible`, px, y, { size: 14, color: r.passed === r.done ? '#7dff9a' : '#ff8a8a', weight: 800 }); y += 18;
-    drawText(`${r.rejected} unsolvable layouts were caught and rebuilt`, px, y, { size: 12, color: COLOR.text, weight: 500 }); y += 16;
-    drawText(`Average: ${(r.doors / n).toFixed(1)} doors, ${(r.keys / n).toFixed(1)} keys, ${(r.gates / n).toFixed(1)} gates,`, px, y, { size: 12, color: COLOR.text, weight: 500 }); y += 16;
-    drawText(`${(r.pillars / n).toFixed(1)} pillars, ${(r.deadEnds / n).toFixed(1)} dead ends, ${Math.round(100 * r.fill / n)}% floor fill`, px, y, { size: 12, color: COLOR.text, weight: 500 }); y += 16;
-    for (const p of r.problems) { drawText(p, px, y, { size: 11, color: '#ff8a8a' }); y += 14; }
+    const k = Math.max(1, r.done), st = Math.max(1, r.stairsRoom + r.stairsHall);
+    drawText(`${r.passed}/${r.done} ${MAP_SIZES[r.sizeKey].label.toLowerCase()} floors fully accessible · ${r.rejected} rebuilt`, px, y, { size: 12, color: r.passed === r.done ? '#2f7a3a' : '#a02a20', weight: 800 }); y += 15;
+    drawText(`Avg ${(r.doors / k).toFixed(1)} doors, ${(r.keys / k).toFixed(1)} keys, ${(r.gates / k).toFixed(1)} gates, ${(r.deadEnds / k).toFixed(1)} dead ends`, px, y, { size: 11, color: PARCH.text, weight: 600 }); y += 14;
+    drawText(`Stairs: ${Math.round(100 * r.stairsRoom / st)}% in rooms, ${Math.round(100 * r.stairsHall / st)}% at hallway ends · ${Math.round(100 * r.fill / k)}% fill`, px, y, { size: 11, color: PARCH.text, weight: 600 }); y += 14;
+    for (const p of r.problems.slice(0, 2)) { drawText(p.slice(0, 60), px, y, { size: 10, color: '#a02a20' }); y += 13; }
   }
 }
 
